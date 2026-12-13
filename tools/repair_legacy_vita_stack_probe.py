@@ -53,15 +53,9 @@ static int vita_stack_probe_native_done;
 static int vita_stack_probe_coroutine_done;
 static int vita_stack_probe_reported;
 
-/* Read the architectural ARM stack pointer at the call site. */
-static inline uintptr_t vita_read_sp(void) {
+static void vita_stack_probe(int index) {
     uintptr_t sp;
     __asm__ volatile("mov %0, sp" : "=r"(sp));
-    return sp;
-}
-
-static void vita_stack_probe(int index) {
-    uintptr_t sp = vita_read_sp();
     SceUID id = sceKernelGetThreadId();
     int free_size = sceKernelGetThreadStackFreeSize(id);
     vita_stack_probe_id[index] = id;
