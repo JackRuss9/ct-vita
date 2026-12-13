@@ -162,16 +162,19 @@ endif()''',
 p = ROOT / "CMakeLists.txt"
 s = p.read_text()
 # vita_create_self expects the target's output basename, not CMake's desktop title.
+# Repair a literal backslash-n left by an earlier script revision.
+s = s.replace('OUTPUT_NAME "eggoftime")' + chr(92) + 'n    vita_create_self',
+              'OUTPUT_NAME "eggoftime")' + chr(10) + '    vita_create_self')
 if 'set_target_properties(eggoftime PROPERTIES OUTPUT_NAME "eggoftime")' not in s:
     anchor = "    vita_create_self(eggoftime.self eggoftime)"
     if anchor not in s:
         raise SystemExit("ERROR: cannot locate vita_create_self() to fix ELF output name")
-    # Repair the literal backslash-n emitted by an earlier script revision, if present.
-    s = s.replace('OUTPUT_NAME "eggoftime")\\\\n    vita_create_self', 'OUTPUT_NAME "eggoftime")\\n    vita_create_self')
-    s = s.replace(anchor, '    set_target_properties(eggoftime PROPERTIES OUTPUT_NAME "eggoftime")\\n' + anchor, 1)
+    s = s.replace(anchor, '    set_target_properties(eggoftime PROPERTIES OUTPUT_NAME "eggoftime")' + chr(10) + anchor, 1)
     p.write_text(s)
     print("added: Vita ELF output name expected by vita_create_self")
-
+else:
+    p.write_text(s)
+    print("repaired/verified: Vita ELF output name")
 if "vita_create_vpk(" not in s:
     s += '''
 
