@@ -145,6 +145,23 @@ This strongly establishes that the crash snapshot's SP was on Minicoro's alterna
 The experiment script `tools/patch_vita_coroutine_stack.py` now supports `--check`, which validates every expected source anchor without modifying local files. Latest revision: `ce704ff180fa581ee85e3b7b27b84229df66fd69`. Only after the check succeeds should the patch be applied. It requests a 32 MiB native `arm9` stack and places up to three complete Minicoro allocation blocks (each including coroutine metadata and its 8 MiB stack) in the lower part, preserving 4 MiB at the top for the native dispatcher. This remains an experimental workaround and must be validated on device.
 
 
+### STACK_INFO extracted from the second dump (2026-12-13)
+
+The user extracted the complete `STACK_INFO` note using `psp2-core-parse notes ... STACK_INFO --json`. The note is complete (format version 4, five records, no trailing bytes). The parser's compatible decoder in `TibixDev/vita-crashdump` identifies each 16-byte record as: unknown 32-bit word, thread ID, peak stack use, current stack use.
+
+The record matching `arm9` is index 4:
+- Thread UID: `1073807837` = `0x400101dd`.
+- Peak stack use: `5124` bytes.
+- Current stack use: `0` bytes.
+- The raw producer words are `0x1404` and `0x0`.
+
+This is a low recorded peak relative to the 4 MiB registered SDL stack, and the reported current use is zero. It does **not** show the native SDL stack approaching exhaustion. Combined with the captured SP being inside the 8 MiB Minicoro stack but outside the registered SDL stack, the evidence now weighs strongly against ordinary exhaustion of the native 4 MiB stack.
+
+Caution: these counters describe the producer's per-thread stack accounting; the note does not document how the kernel accounts for a user-space context switch to Minicoro's heap-backed stack. In particular, a zero current-use counter in this crash record must not be interpreted as proof that no stack was in use. The exact kernel reason for stop code `0x10006` is still not established. The leading hypothesis remains that the Vita's stack-overflow detection/accounting is incompatible with the active alternate Minicoro stack, but this needs a controlled runtime test.
+
+**Correction to the previous section:** the STACK_INFO counters are now available; the earlier statement that they could not be extracted is superseded by this section. No source patch or VPK change has been made.
+
+
 ### Follow-up: SDL stack request reconciled with the dump (2026-12-13)
 
 The user's local diff of `runtime/main.c` confirms that the Vita build explicitly requests a 4 MiB SDL `arm9` stack (`4 << 20`), with the 64 MiB request retained only for non-Vita builds. The second dump reports the same 4 MiB native stack range, `[0x92901000, 0x92d01000)`. Therefore, the 4 MiB dump range is consistent with the local source and is not evidence of SDL ignoring a 64 MiB request. The upstream 64 MiB setting must not be used to reason about this local Vita build.
