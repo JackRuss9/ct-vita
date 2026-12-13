@@ -42,3 +42,16 @@ functions=9021 entry_copies=8 insns=563208 unimpl=1073 linear_fallback=8 files=5
 2. Inspect the upstream build/runtime interface and determine whether generated C files can be statically linked into the Vita executable.
 3. Identify the exact purpose and call paths of the two unimplemented groups before deciding whether they block boot/gameplay.
 4. Proceed to the first real game build, reusing the already validated SDL3/GXM setup rather than repeating the standalone graphics test.
+
+## 2026-12-13 — Generated source inventory
+
+The successful recompilation produced these key artifacts:
+- `dispatch.c` (~491 KB): generated dispatch implementation.
+- `funcs.h` (~299 KB): generated function declarations/header.
+- `sources.cmake` (~1.3 KB): generated source-list/build integration file.
+- `itcm_00.c` and `mobiclip_itcm_00.c`.
+- Main executable code split across `main_00.c` through `main_11.c`.
+- Overlay code split across `ov000_00.c` through `ov018_00.c`, including `ov008_whole_00.c`.
+- Total generated directory size: 49 MiB.
+
+This confirms the expected generated dispatch/header/source-list artifacts and split C translation units exist. It does not establish the correct Vita link strategy; inspect `sources.cmake` and the upstream CMake/runtime loader before selecting static linking or a dynamic module. Generated files remain local and uncommitted.
