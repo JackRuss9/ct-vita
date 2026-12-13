@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""Apply the first native PS Vita build adaptation to a clean Egg of Time checkout."""
+from pathlib import Path
+ROOT = Path(__file__).resolve().parents[1]
+def edit(path, old, new, label):
+    p = ROOT / path
+    s = p.read_text()
+    if new in s:
+        print(f"already applied: {label}")
+        return
+    if old not in s:
+        raise SystemExit(f"Cannot safely patch {path}: expected text not found ({label})")
+    p.write_text(s.replace(old, new, 1))
+    print(f"patched: {label}")
+
+edit("runtime/main.c",
+'''#else
+static void find_dirs(void) {
+    const char *base = SDL_GetBasePath();''',
+'''#elif defined(__vita__)
+static void find_dirs(void) {
+    /* Keep ROM, saves, states and log beside the user's ROM on SD2Vita. */
+    snprintf(install_dir, sizeof install_dir, "%s", "ux0:/data/ct/");
+    snprintf(data_dir, sizeof data_dir, "%s", "ux0:/data/ct/");
+}
+#else
+static void find_dirs(void) {
+    const char *base = SDL_GetBasePath();''',
+"Vita writable data directory")
+
+edit("runtime/main.c",
+'''    SDL_SetNumberProperty(props, SDL_PROP_THREAD_CREATE_STACKSIZE_NUMBER, 64 << 20);''',
+'''#ifdef __vita__
+    /* 64 MiB cannot fit in Vita user memory; 4 MiB is an initial measured-test value. */
+    SDL_SetNumberProperty(props, SDL_PROP_THREAD_CREATE_STACKSIZE_NUMBER, 4 << 20);
+#else
+    SDL_SetNumberProperty(props, SDL_PROP_THREAD_CREATE_STACKSIZE_NUMBER, 64 << 20);
+#endif''',
+"Vita game-thread stack")
+
+edit("runtime/rt_dispatch.c",
+'''#include "rt.h"
+
+const RtGame *rt_game;''',
+'''#include "rt.h"
+
+#ifdef __vita__
+/* Vita statically links the ROM-specific generated game code. */
+extern const RtGame egg_game;
+#endif
+
+const RtGame *rt_game;''',
+"static game symbol declaration")
+
+edit("runtime/rt_dispatch.c",
+'''int rt_game_load(const char *path, const char **error) {
+#ifdef __ANDROID__''',
+'''int rt_game_load(const char *path, const char **error) {
+#ifdef __vita__
+    (void)path;
+    const RtGame *g = &egg_game;
+#elif defined(__ANDROID__)''',
+"static game loader")
+
+edit("runtime/rt_dispatch.c",
+'''#else
+    SDL_SharedObject *lib = SDL_LoadObject(path);
+    if (!lib) {
+        *error = SDL_GetError();
+        return 0;
+    }
+    const RtGame *g = (const RtGame *)(void *)SDL_LoadFunction(lib, RT_GAME_SYMBOL);
+#define UNLOAD(lib) SDL_UnloadObject(lib)
+#endif
+    if (!g || g->api_version != RT_API_VERSION) {''',
+'''#elif !defined(__vita__)
+    SDL_SharedObject *lib = SDL_LoadObject(path);
+    if (!lib) {
+        *error = SDL_GetError();
+        return 0;
+    }
+    const RtGame *g = (const RtGame *)(void *)SDL_LoadFunction(lib, RT_GAME_SYMBOL);
+#define UNLOAD(lib) SDL_UnloadObject(lib)
+#endif
+    if (!g || g->api_version != RT_API_VERSION) {''',
+"loader platform branches")
+
+edit("runtime/rt_dispatch.c",
+'''        *error = g ? "the game library was built for another version of the runtime" : "not a game library";
+        UNLOAD(lib);
+        return 0;
+    }
+    if (strcmp(g->game_code, rt_rom.code) != 0) {
+        *error = "the game library was built from another version of the game than this ROM";
+        UNLOAD(lib);
+        return 0;
+    }
+#undef UNLOAD''',
+'''        *error = g ? "the game library was built for another version of the runtime" : "not a game library";
+#ifndef __vita__
+        UNLOAD(lib);
+#endif
+        return 0;
+    }
+    if (strcmp(g->game_code, rt_rom.code) != 0) {
+        *error = "the game library was built from another version of the game than this ROM";
+#ifndef __vita__
+        UNLOAD(lib);
+#endif
+        return 0;
+    }
+#ifndef __vita__
+#undef UNLOAD
+#endif''',
+"static loader cleanup")
+
+edit("CMakeLists.txt",
+'''project(EggOfTime C)
+
+set(CMAKE_C_STANDARD 11)''',
+'''project(EggOfTime C)
+
+# Native PS Vita build: SDL3 must be the VitaSDK GXM build from VITASDK/portlibs.
+if(CMAKE_SYSTEM_NAME STREQUAL "Vita")
+    set(EGG_VITA ON)
+    include("$ENV{VITASDK}/share/vita.cmake")
+    find_package(SDL3 CONFIG REQUIRED)
+else()
+    set(EGG_VITA OFF)
+endif()
+
+set(CMAKE_C_STANDARD 11)''',
+"Vita toolchain setup")
+
+edit("CMakeLists.txt",
+'''add_library(eggoftime_game MODULE ${GEN_SOURCES})
+set_target_properties(eggoftime_game PROPERTIES PREFIX "" OUTPUT_NAME "eggoftime_game"
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/game LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/game)
+target_include_directories(eggoftime_game PRIVATE ${CMAKE_SOURCE_DIR}/runtime ${GEN_DIR})
+target_compile_definitions(eggoftime_game PRIVATE RT_GAME_LIB)
+# Generated code: huge functions with many labels; keep optimisation moderate so builds stay fast.
+target_compile_options(eggoftime_game PRIVATE -O1 -w -fwrapv)
+target_link_libraries(eggoftime_game PRIVATE eggoftime)''',
+'''if(EGG_VITA)
+    # Vita: statically link the ROM-specific recompilation.
+    target_sources(eggoftime PRIVATE ${GEN_SOURCES})
+    target_include_directories(eggoftime PRIVATE ${CMAKE_SOURCE_DIR}/runtime ${GEN_DIR})
+    target_compile_options(eggoftime PRIVATE -O1 -w -fwrapv)
+else()
+    add_library(eggoftime_game MODULE ${GEN_SOURCES})
+    set_target_properties(eggoftime_game PROPERTIES PREFIX "" OUTPUT_NAME "eggoftime_game"
+        RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/game LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/game)
+    target_include_directories(eggoftime_game PRIVATE ${CMAKE_SOURCE_DIR}/runtime ${GEN_DIR})
+    target_compile_definitions(eggoftime_game PRIVATE RT_GAME_LIB)
+    # Generated code: huge functions with many labels; keep optimisation moderate so builds stay fast.
+    target_compile_options(eggoftime_game PRIVATE -O1 -w -fwrapv)
+    target_link_libraries(eggoftime_game PRIVATE eggoftime)
+endif()''',
+"static Vita game target")
+
+p = ROOT / "CMakeLists.txt"
+s = p.read_text()
+if "vita_create_vpk(" not in s:
+    s += '''
+
+if(EGG_VITA)
+    set(VITA_APP_NAME "Chrono Trigger")
+    set(VITA_TITLEID "CT000001")
+    set(VITA_VERSION "01.00")
+    vita_create_self(eggoftime.self eggoftime)
+    vita_create_vpk(eggoftime.vpk ${VITA_TITLEID} eggoftime.self
+        VERSION ${VITA_VERSION}
+        NAME ${VITA_APP_NAME}
+        FILE sce_sys sce_sys)
+endif()
+'''
+    p.write_text(s)
+    print("added: Vita SELF/VPK packaging")
+else:
+    print("already applied: Vita SELF/VPK packaging")
+print("Vita source adaptation applied; ROM and extracted assets remain local.")
