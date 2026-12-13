@@ -64,18 +64,18 @@ static void *vita_coro_alloc(size_t size, void *userdata) {
         }
         if (sp >= p && sp - p < n) {
             vita_stack_low = p;
+            vita_stack_high = p + n;
         } else if (sp < p && p - sp <= n) {
             vita_stack_low = p - n;
+            vita_stack_high = p;
         } else {
             rt_log("VITA_DIAG native SP %p is outside reported stack=%p size=%u", (void *)sp, info.stack, (unsigned)n);
             return NULL;
         }
         vita_stack_low = (vita_stack_low + VITA_STACK_ALIGN - 1) & ~(uintptr_t)(VITA_STACK_ALIGN - 1);
-        vita_stack_high = (uintptr_t)info.stack;
-        if (vita_stack_high < vita_stack_low || vita_stack_high - vita_stack_low != n) {
-            /* The SDK's stack field can describe either endpoint; derive the high
-             * endpoint from the validated low endpoint and the reported size. */
-            vita_stack_high = vita_stack_low + n;
+        if (vita_stack_low >= vita_stack_high) {
+            rt_log("VITA_DIAG invalid native stack range [%p,%p)", (void *)vita_stack_low, (void *)vita_stack_high);
+            return NULL;
         }
         vita_stack_ready = 1;
         rt_log("VITA_DIAG native stack id=%d range=[%p,%p) size=%u probe=%p",
