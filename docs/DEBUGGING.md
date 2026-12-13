@@ -313,3 +313,32 @@ The user's local diff after running `python3 tools/patch_vita_stack_query.py` do
 A strict repair helper has been added as `tools/repair_legacy_vita_stack_probe.py` (commit `9d23d038782eb5f3bec47f792e09f355a31c0cbc`). It recognizes only the exact duplicated legacy layout observed in the user's diff and refuses unexpected layouts. It collapses duplicate includes and coroutine calls, replaces the duplicate helper blocks with one probe that reads ARM `sp` directly inside the probe function, removes the coroutine-entry logger, and gates reporting to one emission after a successful coroutine sample.
 
 The helper supports `--check`; run that first from the Egg of Time checkout root. Only if it recognizes the exact legacy layout should it be run without `--check`. This is a source repair only; it has not been compiled or run on device. Existing `create` and `yield-error` diagnostics are retained.
+
+
+### Third diagnostic run: stack query terminates on alternate SP (2026-12-13)
+
+The repaired probe was compiled and run on the PS Vita. The log ends with:
+
+```text
+VITA_DIAG create slot=0 co=0x8e6dbb38 stack=0x8e6dc050 size=8388608
+```
+
+No `VITA_DIAG stack-probe` report was emitted, and no `yield-error` line was emitted. The new complete core dump reports:
+- Stop reason: `STACK_OVERFLOW` (`0x10006`) on `arm9`.
+- PC: `SceLibKernel@1+0x6304`, runtime address `0xe0009684`.
+- LR: `SceLibKernel@1+0xa956`, runtime address `0xe000dcd7`.
+- Captured SP: `0x8eedbf00`.
+- The first coroutine allocation was `stack_base=0x8e6dc050`, `stack_size=0x800000`; its upper boundary is `0x8eedc050`.
+- Thus the captured SP is exactly `0x150` (336 bytes) below the initial Minicoro stack top, consistent with execution in the coroutine's initial frame and nowhere near exhausting its 8 MiB allocation.
+- The kernel-registered `arm9` stack in this dump is `[0x92801000, 0x92c01000)` (4 MiB); the captured SP is outside it, as expected after Minicoro's user-space context switch.
+
+The absence of the deferred report means the coroutine-side probe did not complete and return to the native scheduler. The crash PC is inside SceLibKernel, while the probe performs `sceKernelGetThreadId()` followed by `sceKernelGetThreadStackFreeSize()`. This strongly localizes the failure to one of those kernel calls (or their immediate entry path) while the active SP is on the heap-backed Minicoro stack. It does **not yet identify which of the two calls** is responsible; the kernel address must be resolved against the dump's captured library/NID table.
+
+This is the strongest evidence so far for a kernel interaction with the alternate SP, rather than ordinary exhaustion of either the 8 MiB Minicoro stack or the registered 4 MiB native stack. It is not proof that all syscalls fail on alternate stacks: an earlier build successfully emitted and flushed a coroutine-entry log. The result is specific to the current probe path and should be reconciled with that earlier observation.
+
+Next discriminating step:
+1. Resolve `0xe0009684` and `0xe000dcd7` through the new dump's library address lookup to identify the exact SceLibKernel export/import context.
+2. If the address resolves to `sceKernelGetThreadStackFreeSize`, remove only that call from the coroutine-side sample while retaining the direct SP capture and thread-ID query; if it resolves to `sceKernelGetThreadId`, isolate the other call instead.
+3. Keep the report deferred to the native stack. Do not change stack sizes or allocator strategy in this experiment.
+
+New dump: `psp2core-1797191949-0x0001d13c19-eboot.bin.psp2dmp`. Matching runtime ELF: `eggoftime.elf` from the same build. The local dump/ELF binaries were not available to this documentation environment; facts above are transcribed from the user's complete parser output.
