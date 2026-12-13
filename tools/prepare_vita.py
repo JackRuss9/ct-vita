@@ -190,50 +190,50 @@ if not sce_dst.exists():
     print("copied: sample sce_sys metadata (placeholder icon/title assets)")
 print("Vita source adaptation applied; ROM and extracted assets remain local.")
 
-// RecompLauncher integration is desktop-only: its Unix-domain socket dependency (sys/un.h)
-// is unavailable in VitaSDK. Keep Egg of Time's own local achievements enabled.
+# RecompLauncher integration is desktop-only: its Unix-domain socket dependency
+# (sys/un.h) is unavailable in VitaSDK. Keep Egg of Time's own local achievements enabled.
 edit("CMakeLists.txt",
-`add_library(rl_achievements STATIC third_party/rl_achievements/rl_achievements.c
+"""add_library(rl_achievements STATIC third_party/rl_achievements/rl_achievements.c
     third_party/rl_achievements/cjson/cJSON.c)
 target_include_directories(rl_achievements PUBLIC third_party/rl_achievements
     PRIVATE third_party/rl_achievements/events_only third_party/rl_achievements/cjson)
 target_compile_options(rl_achievements PRIVATE -w)
-set_target_properties(rl_achievements PROPERTIES C_EXTENSIONS ON)`,
-`if(NOT EGG_VITA)
+set_target_properties(rl_achievements PROPERTIES C_EXTENSIONS ON)""",
+"""if(NOT EGG_VITA)
     add_library(rl_achievements STATIC third_party/rl_achievements/rl_achievements.c
         third_party/rl_achievements/cjson/cJSON.c)
     target_include_directories(rl_achievements PUBLIC third_party/rl_achievements
         PRIVATE third_party/rl_achievements/events_only third_party/rl_achievements/cjson)
     target_compile_options(rl_achievements PRIVATE -w)
     set_target_properties(rl_achievements PROPERTIES C_EXTENSIONS ON)
-endif()`,
+endif()""",
 "disable RecompLauncher library on Vita")
 
 edit("CMakeLists.txt",
-`target_link_libraries(eggoftime PRIVATE rl_achievements)`,
-`if(NOT EGG_VITA)
+"""target_link_libraries(eggoftime PRIVATE rl_achievements)""",
+"""if(NOT EGG_VITA)
     target_link_libraries(eggoftime PRIVATE rl_achievements)
-endif()`,
+endif()""",
 "skip RecompLauncher link on Vita")
 
 edit("runtime/local_achievements.c",
-`#include "rl_achievements.h"`,
-`#ifndef __vita__
+"""#include "rl_achievements.h" """.rstrip(),
+"""#ifndef __vita__
 #include "rl_achievements.h"
-#endif`,
+#endif""",
 "guard RecompLauncher header")
 
 edit("runtime/local_achievements.c",
-`    rl_ach_set_info("egg-of-time", EGG_VERSION);
-    if (rl_ach_init("", NULL, NULL)) rt_log("local achievements: started by RecompLauncher, events go to it");`,
-`#ifndef __vita__
+"""    rl_ach_set_info("egg-of-time", EGG_VERSION);
+    if (rl_ach_init("", NULL, NULL)) rt_log("local achievements: started by RecompLauncher, events go to it");""",
+"""#ifndef __vita__
     rl_ach_set_info("egg-of-time", EGG_VERSION);
     if (rl_ach_init("", NULL, NULL)) rt_log("local achievements: started by RecompLauncher, events go to it");
-#endif`,
+#endif""",
 "guard RecompLauncher initialization")
 
 edit("runtime/local_achievements.c",
-`static void launcher_frame(void) {
+"""static void launcher_frame(void) {
     static int casual;
     rl_ach_frame();
     if (!rl_ach_connected()) return;
@@ -246,8 +246,8 @@ edit("runtime/local_achievements.c",
             rt_log("local achievements: event %s sent to RecompLauncher", set[i].id);
         }
     }
-}`,
-`#ifndef __vita__
+}""",
+"""#ifndef __vita__
 static void launcher_frame(void) {
     static int casual;
     rl_ach_frame();
@@ -264,25 +264,25 @@ static void launcher_frame(void) {
 }
 #else
 static void launcher_frame(void) {}
-#endif`,
+#endif""",
 "disable launcher event bridge on Vita")
 
 edit("runtime/local_achievements.c",
-`void la_state_loaded(void) {
+"""void la_state_loaded(void) {
     rl_ach_save_loaded();
     rl_ach_casual("save_state");
-}`,
-`void la_state_loaded(void) {
+}""",
+"""void la_state_loaded(void) {
 #ifndef __vita__
     rl_ach_save_loaded();
     rl_ach_casual("save_state");
 #endif
-}`,
+}""",
 "guard launcher save-state notifications")
 
 edit("runtime/local_achievements.c",
-`    if (rl_ach_quiet_toasts()) b.count = 0; /* the launcher shows its own */`,
-`#ifndef __vita__
+"""    if (rl_ach_quiet_toasts()) b.count = 0; /* the launcher shows its own */""",
+"""#ifndef __vita__
     if (rl_ach_quiet_toasts()) b.count = 0; /* the launcher shows its own */
-#endif`,
+#endif""",
 "guard launcher toast query")
