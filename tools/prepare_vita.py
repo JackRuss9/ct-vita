@@ -42,8 +42,12 @@ edit("runtime/game_build.c",
 '''    int ok = rt_load_rom(rom) || (!rom_arg && rt_load_rom(DEFAULT_ROM));''',
 '''    rt_log("rom: argv='%s' data_dir='%s' resolved='%s'",
            rom_arg ? rom_arg : "(null)", rt_data_dir(), rom);
-    int ok = rt_load_rom(rom) || (!rom_arg && rt_load_rom(DEFAULT_ROM));''',
-"diagnose Vita ROM argument and resolved path")
+#ifdef __vita__
+    int ok = rt_load_rom(rom);
+#else
+    int ok = rt_load_rom(rom) || (!rom_arg && rt_load_rom(DEFAULT_ROM));
+#endif''',
+"diagnose Vita ROM argument and avoid bare relative fallback")
 
 # Keep exactly one Vita directory branch. Earlier revisions could insert
 # duplicate branches because path normalisation changed the patch anchor.
@@ -72,12 +76,19 @@ edit("runtime/boot.c",
     if (size < 0x200) { SDL_CloseIO(f); return 0; }''',
 '''    SDL_IOStream *f = SDL_IOFromFile(path, "rb");
 #ifdef __vita__
-    /* Vita's native mount syntax is ux0:data/...; tolerate paths with ux0:/ too. */
+    /* Try both Vita path spellings: ux0:data/... and ux0:/data/.... */
     if (!f && strncmp(path, "ux0:/", 5) == 0) {
         char vita_path[1024];
         snprintf(vita_path, sizeof vita_path, "ux0:%s", path + 5);
+        rt_log("rom: retrying '%s'", vita_path);
         f = SDL_IOFromFile(vita_path, "rb");
-        if (f) rt_log("rom: opened with native Vita path %s", vita_path);
+        if (f) rt_log("rom: opened '%s'", vita_path);
+    } else if (!f && strncmp(path, "ux0:", 4) == 0) {
+        char vita_path[1024];
+        snprintf(vita_path, sizeof vita_path, "ux0:/%s", path + 4);
+        rt_log("rom: retrying '%s'", vita_path);
+        f = SDL_IOFromFile(vita_path, "rb");
+        if (f) rt_log("rom: opened '%s'", vita_path);
     }
 #endif
     if (!f) {
@@ -92,6 +103,13 @@ edit("runtime/boot.c",
     }''',
 "Vita ROM path fallback and diagnostics")
 
+
+edit("runtime/main.c",
+'''    default_log_output(default_log_userdata, category, priority, message);''',
+'''#ifndef __vita__
+    default_log_output(default_log_userdata, category, priority, message);
+#endif''',
+"prevent SDL's Vita default logger from creating duplicate SDL_Log.txt")
 
 edit("runtime/main.c",
 '''    SDL_SetNumberProperty(props, SDL_PROP_THREAD_CREATE_STACKSIZE_NUMBER, 64 << 20);''',
