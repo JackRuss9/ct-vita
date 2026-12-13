@@ -267,3 +267,19 @@ Static review only:
 - No local source tree, compiler, linker, VPK, or PS Vita hardware was available to validate this revision. It has not been compiled or run.
 
 The next device run should apply the helper only after its `--check` passes, inspect the generated diff, build/install the VPK, and capture the complete log plus any new core dump. Do not combine this measurement-only revision with the experimental native-stack allocator or a stack-size change.
+
+
+
+### Patch-anchor verification against the pinned upstream runtime (2026-12-13)
+
+Fetched the upstream `runtime/thread.c` at the project's documented base revision `power-pudu/egg-of-time@fa378d7`. Its Git blob is `df582e2533a83597a08a3901a67f21d3e1fd44b8`.
+
+All four exact anchors used by `tools/patch_vita_stack_query.py` occur exactly once in that file:
+- `#include <stdlib.h>`
+- `CPU *rt_cur_cpu;`
+- The opening of `coro_entry()`
+- The scheduler sequence immediately before `mco_resume(cur->co)`
+
+This confirms that the patch helper's expected insertion points match the pinned upstream source, with no ambiguous duplicate anchors. It is a source-level compatibility check only; it does not execute the helper against the user's local checkout and does not replace running `--check` there.
+
+The upstream implementation also confirms the runtime creates one Minicoro coroutine per emulated DS thread, with `MAX_THREADS = 64` and an 8 MiB requested coroutine stack. Therefore, the earlier three-slot native-stack allocator experiment remains unsuitable as a complete solution and is not part of this probe revision.
