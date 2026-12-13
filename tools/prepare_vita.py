@@ -161,6 +161,15 @@ endif()''',
 
 p = ROOT / "CMakeLists.txt"
 s = p.read_text()
+# vita_create_self expects the target's output basename, not CMake's desktop title.
+if 'set_target_properties(eggoftime PROPERTIES OUTPUT_NAME "eggoftime")' not in s:
+    anchor = "if(EGG_VITA)\\n    set(VITA_APP_NAME"
+    if anchor not in s:
+        raise SystemExit("ERROR: cannot locate Vita packaging block to fix ELF output name")
+    s = s.replace(anchor, 'if(EGG_VITA)\\n    set_target_properties(eggoftime PROPERTIES OUTPUT_NAME "eggoftime")\\n    set(VITA_APP_NAME', 1)
+    p.write_text(s)
+    print("added: Vita ELF output name expected by vita_create_self")
+
 if "vita_create_vpk(" not in s:
     s += '''
 
