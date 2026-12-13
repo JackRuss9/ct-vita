@@ -214,3 +214,31 @@ Interpretation:
 This is a diagnostic only: it does not change stack sizes, allocation strategy, scheduling, or logging behavior. It has been committed to the documentation/experimentation repository, but has **not** been applied to the user's local checkout, compiled, or tested on the Vita.
 
 **Chronology correction:** the earlier paragraph above saying the original dump was unavailable and requesting its STACK_INFO note is superseded by the later extracted-note section. The verified ARM9 record is peak 5,124 bytes and current 0 bytes; do not treat the earlier request as still outstanding. Likewise, the later Minicoro SP analysis supersedes any suggestion that the captured SP was close to exhausting the 8 MiB coroutine stack.
+
+
+
+### Static review of native-vs-coroutine stack probe (2026-12-13)
+
+Reviewed the committed helper `tools/patch_vita_stack_query.py` (blob `bcf12821a341d3527e7b7847b207dfe343895f0d`) against its documented intent.
+
+Confirmed from the helper itself:
+- It changes only `runtime/thread.c`.
+- It samples the native stack once, immediately before the first `mco_resume()`.
+- It samples again at the start of `coro_entry()`, after Minicoro has switched SP.
+- It defers `rt_log()` until control has returned from `mco_resume()` to the native stack.
+- It records the thread UID, return value from `sceKernelGetThreadStackFreeSize()`, and a local stack-marker address. A negative return is copied into the separate error field.
+
+Review limitations and cautions:
+- This helper is a probe, not a fix. It does not modify stack allocation or Minicoro context switching.
+- The coroutine-side call to `sceKernelGetThreadStackFreeSize()` is intentionally the risky operation under investigation. If it faults or terminates the thread, the deferred report will not execute; the core dump must be inspected instead.
+- The report function runs after every `mco_resume()` once the native sample has been taken. This can produce repeated lines, and the coroutine sample is the most recently recorded entry sample, not a per-resume history.
+- The helper records a local marker address as an SP proxy, not the architectural SP register itself. Compiler frame layout can place the marker some bytes away from SP. The addresses are useful for distinguishing the two stack regions, but should not be described as exact SP values.
+- The helper assumes a 32-bit Vita target when formatting addresses through `%08x` and casting to `unsigned`; that matches ARMv7 Vita, but the code is platform-specific by design.
+- No compile, link, VPK, or hardware execution has been performed by this review. The helper is not confirmed applied to the user's local Egg of Time checkout.
+
+Interpretation discipline:
+- If both calls return normally, that weakens the hypothesis that this specific stack-free query itself fails on Minicoro's stack. It does not prove arbitrary Vita syscalls or libc calls are safe from alternate stacks.
+- If the coroutine call returns a negative error while the native call succeeds, that is evidence of stack-accounting dependence, not automatically proof of the original crash cause.
+- If the process crashes during the coroutine-side query, correlate the crash PC and captured SP with the matching ELF and Minicoro stack bounds before drawing conclusions.
+
+Next source-level improvement, if the first run is inconclusive: capture the actual ARM SP with a small ARM inline-assembly helper (rather than a C local marker), while keeping the syscall result and logging deferred to the native stack. Do not combine that change with stack-size or allocator changes in the same experiment.
