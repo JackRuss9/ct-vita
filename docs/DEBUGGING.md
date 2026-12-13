@@ -116,3 +116,10 @@ References inspected:
 - VitaSDK user thread-manager API: `sceKernelGetThreadInfo`, `SceKernelThreadInfo.stack` and `stackSize`.
 - SDL3 Vita thread backend: `src/thread/vita/SDL_systhread.c` (32 MiB maximum; kernel thread creation).
 - Upstream Egg of Time `runtime/thread.c` and `runtime/third_party/minicoro.h` (ARM EABI stack switch and allocator callbacks).
+
+
+### Experimental patch prepared (not yet run locally)
+
+Added `tools/patch_vita_coroutine_stack.py` in the ct-vita repository (commit `77dfb7806b70a28e96e9bfa9b4dac0a3d2c7687a`). It applies a bounded experimental allocator in `runtime/thread.c`: query the current Vita thread's registered stack with `sceKernelGetThreadInfo`, validate the current native SP against the reported range, and allocate up to three 8 MiB Minicoro blocks from the lower portion of that native stack while reserving 4 MiB at the top for the dispatcher. It also raises the SDL `arm9` thread stack request from 4 MiB to 32 MiB, the maximum accepted by SDL's Vita backend.
+
+This is an experiment to test the registered-stack hypothesis, not a confirmed final architecture. The patch has not been compiled or run in this environment. It will fail coroutine creation explicitly if the Vita stack query is invalid, the reported stack range does not contain the native SP, the stack budget is insufficient, or the game requests more than three coroutine slots. Inspect the local diff and compile before installing the VPK.
