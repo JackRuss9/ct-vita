@@ -13,6 +13,15 @@ def edit(path, old, new, label):
     p.write_text(s.replace(old, new, 1))
     print(f"patched: {label}")
 
+edit("runtime/game_build.c",
+'''#define DEFAULT_ROM "rom/CT.nds"''',
+'''#ifdef __vita__
+#define DEFAULT_ROM "ct.nds"
+#else
+#define DEFAULT_ROM "rom/CT.nds"
+#endif''',
+"Vita ROM path (ux0:/data/ct/ct.nds)")
+
 edit("runtime/main.c",
 '''#else
 static void find_dirs(void) {
