@@ -121,7 +121,7 @@ set(CMAKE_C_STANDARD 11)''',
 '''project(EggOfTime C)
 
 # Native PS Vita build: SDL3 must be the VitaSDK GXM build from VITASDK/portlibs.
-if(CMAKE_SYSTEM_NAME STREQUAL "Vita")
+if(VITA)
     set(EGG_VITA ON)
     include("$ENV{VITASDK}/share/vita.cmake")
     find_package(SDL3 CONFIG REQUIRED)
@@ -165,7 +165,7 @@ if "vita_create_vpk(" not in s:
 
 if(EGG_VITA)
     set(VITA_APP_NAME "Chrono Trigger")
-    set(VITA_TITLEID "CT000001")
+    set(VITA_TITLEID "CTTR00001")
     set(VITA_VERSION "01.00")
     vita_create_self(eggoftime.self eggoftime)
     vita_create_vpk(eggoftime.vpk ${VITA_TITLEID} eggoftime.self
@@ -178,4 +178,13 @@ endif()
     print("added: Vita SELF/VPK packaging")
 else:
     print("already applied: Vita SELF/VPK packaging")
+# Reuse the already-tested sample's LiveArea metadata as a temporary packaging placeholder.
+import shutil
+sce_src = Path.home() / "vita-projects/vitasdk-samples/sdl3/redrectangle/sce_sys"
+sce_dst = ROOT / "sce_sys"
+if not sce_dst.exists():
+    if not sce_src.is_dir():
+        raise SystemExit(f"Missing Vita LiveArea metadata: {sce_src}")
+    shutil.copytree(sce_src, sce_dst)
+    print("copied: sample sce_sys metadata (placeholder icon/title assets)")
 print("Vita source adaptation applied; ROM and extracted assets remain local.")
