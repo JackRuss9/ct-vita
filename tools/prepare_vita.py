@@ -105,10 +105,16 @@ else:
     boot_c.write_text(boot_text)
     print("patched: replace rt_load_rom opening block; path retries now run before failure return")
 
-edit("runtime/boot.c",
-'''    Sint64 size = SDL_GetIOSize(f);
-    if (size < 0x200) { SDL_CloseIO(f); return 0; }''',
-'''    Sint64 size = SDL_GetIOSize(f);
+boot_c = ROOT / "runtime/boot.c"
+boot_text = boot_c.read_text()
+size_log = '''#ifdef __vita__
+    rt_log("rom: opened '%s'; SDL_GetIOSize=%lld", path, (long long)size);
+#endif'''
+if size_log in boot_text:
+    print("already applied: Vita ROM open and file size diagnostics")
+else:
+    size_pattern = r'    Sint64 size = SDL_GetIOSize\(f\);\n[ \t]*if \(size < 0x200\) \{?[^\n]*\}?'
+    size_replacement = '''    Sint64 size = SDL_GetIOSize(f);
 #ifdef __vita__
     rt_log("rom: opened '%s'; SDL_GetIOSize=%lld", path, (long long)size);
 #endif
@@ -118,12 +124,22 @@ edit("runtime/boot.c",
 #endif
         SDL_CloseIO(f);
         return 0;
-    }''',
-"log Vita ROM open and file size")
+    }'''
+    boot_text, count = re.subn(size_pattern, size_replacement, boot_text, count=1)
+    if count != 1:
+        raise SystemExit("Cannot safely patch runtime/boot.c: could not locate ROM size check")
+    boot_c.write_text(boot_text)
+    print("patched: Vita ROM open and file size diagnostics")
 
-edit("runtime/boot.c",
-'''    if (got != (size_t)size) return 0;''',
-'''    if (got != (size_t)size) {
+boot_text = boot_c.read_text()
+read_log = '''#ifdef __vita__
+    rt_log("rom: read complete: %zu bytes from '%s'", got, path);
+#endif'''
+if read_log in boot_text:
+    print("already applied: Vita ROM read diagnostics")
+else:
+    read_pattern = r'    if \(got != \(size_t\)size\) return 0;'
+    read_replacement = '''    if (got != (size_t)size) {
 #ifdef __vita__
         rt_log("rom: short read '%s': expected %lld bytes, got %zu", path, (long long)size, got);
 #endif
@@ -131,8 +147,12 @@ edit("runtime/boot.c",
     }
 #ifdef __vita__
     rt_log("rom: read complete: %zu bytes from '%s'", got, path);
-#endif''',
-"log Vita ROM read result")
+#endif'''
+    boot_text, count = re.subn(read_pattern, read_replacement, boot_text, count=1)
+    if count != 1:
+        raise SystemExit("Cannot safely patch runtime/boot.c: could not locate ROM read check")
+    boot_c.write_text(boot_text)
+    print("patched: Vita ROM read diagnostics")
 
 
 edit("runtime/main.c",
