@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 """Experimental Vita fix: place Minicoro stacks inside the registered SDL/Vita thread stack."""
 from pathlib import Path
+import argparse
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--check", action="store_true", help="validate all patch anchors without writing files")
+args = parser.parse_args()
 
 ROOT = Path(__file__).resolve().parents[1]
 thread_path = ROOT / "runtime/thread.c"
@@ -141,6 +146,10 @@ main = replace_once(
     "/* SDL's Vita backend permits up to 32 MiB; reserve space for coroutine stacks plus dispatcher. */\n    SDL_SetNumberProperty(props, SDL_PROP_THREAD_CREATE_STACKSIZE_NUMBER, 32 << 20);",
     "increase native arm9 thread stack to 32 MiB",
 )
+
+if args.check:
+    print("All patch anchors matched. No files were modified.")
+    raise SystemExit(0)
 
 thread_path.write_text(thread)
 main_path.write_text(main)
