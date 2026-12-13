@@ -283,3 +283,21 @@ All four exact anchors used by `tools/patch_vita_stack_query.py` occur exactly o
 This confirms that the patch helper's expected insertion points match the pinned upstream source, with no ambiguous duplicate anchors. It is a source-level compatibility check only; it does not execute the helper against the user's local checkout and does not replace running `--check` there.
 
 The upstream implementation also confirms the runtime creates one Minicoro coroutine per emulated DS thread, with `MAX_THREADS = 64` and an 8 MiB requested coroutine stack. Therefore, the earlier three-slot native-stack allocator experiment remains unsuitable as a complete solution and is not part of this probe revision.
+
+
+
+### Patch-helper path correction (2026-12-13)
+
+A static review caught a path bug in the first version of `tools/patch_vita_stack_query.py`: it derived the target checkout root from the helper's own location. Since this repository is a documentation/patch-helper repository and does not contain `runtime/thread.c`, that default would look for the runtime in the wrong directory.
+
+Fixed in commit `6671faf45b3967715c2a49dd3e0e903286b2be28`:
+- The helper now defaults to the current working directory as the Egg of Time checkout root.
+- It accepts an explicit `--root /path/to/chrono-trigger-vita`.
+- It exits with a clear error if `runtime/thread.c` is absent.
+- The intended invocation from the local checkout root is unchanged:
+
+```sh
+python3 ../ct-vita/tools/patch_vita_stack_query.py --check
+```
+
+Only after this check succeeds should the user run the same command without `--check`. The previous helper revision should not be used. This path correction has been reviewed statically but not executed against the user's local filesystem.
