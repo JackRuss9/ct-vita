@@ -88,3 +88,31 @@ This confirms that every SDL log message after callback installation causes a st
 ## Build and dump identity
 
 The ELF at `build-vita/eggoftime` was verified to have the same SHA-256 as the copied `Downloads/eggoftime.elf` used for the second diagnostic build. Use the second dump (`psp2core-1797186161-0x00015138c3-eboot.bin.psp2dmp`) with that ELF for continued analysis. Do not substitute the older dump or the unrelated `ct_ref/eggoftime.elf` without verifying the binary identity.
+
+
+### Follow-up: Vita kernel thread-stack bounds and Minicoro (2026-12-13)
+
+The previous stack-distance statement is corrected: the captured ARM9 SP `0x8efdae70` is `0x11e0` (4,576 bytes), not ~74 KiB, below the coroutine stack's upper boundary `0x8efdc050`. It remains inside the 8 MiB Minicoro range.
+
+Source inspection of upstream Egg of Time `runtime/thread.c` and `runtime/third_party/minicoro.h` confirms:
+- `THREAD_STACK_SIZE` is 8 MiB.
+- Minicoro's ARM EABI context switch explicitly replaces `sp` with the coroutine's initial stack pointer and later saves/restores that SP.
+- Minicoro's default allocator places the coroutine object, context, storage, and its 8 MiB stack together in one heap allocation. It has custom allocation callbacks (`mco_desc.alloc_cb/dealloc_cb`) which can be overridden.
+- The first coroutine's `coro_entry()` diagnostic calls `rt_log()` immediately after switching onto that heap-backed stack. The crash PC resolves to the `sceIoWrite` import stub; LR's `_write_r` resolution is not unwind-verified. This makes the first log write on the coroutine stack a strong candidate trigger, but does not prove that the kernel rejected the custom stack.
+
+SDL3's Vita thread backend (`src/thread/vita/SDL_systhread.c`) creates threads with `sceKernelCreateThread` and accepts stack sizes up to `0x2000000` (32 MiB). It exposes the current Vita thread ID through `SDL_GetCurrentThreadID()`. VitaSDK exposes `sceKernelGetThreadInfo` and `SceKernelThreadInfo.stack/stackSize` for querying the registered thread stack. The public documentation describes these fields but does not document whether the stack pointer is the low or high endpoint; runtime validation against a local stack probe is required.
+
+Working hypothesis: the Vita kernel/coredump stack-overflow classification may be caused by running syscalls while SP is on a heap-backed Minicoro stack outside the native SDL thread's registered stack range. This would explain why the first `sceIoWrite` reached from `coro_entry()` is implicated even though the SP is within Minicoro's own 8 MiB allocation. This is not yet established by public SDK documentation; treat it as a testable hypothesis, not a confirmed kernel rule.
+
+Proposed experiment (not yet applied or built): allocate Minicoro coroutine blocks from the lower portion of the `arm9` SDL/Vita thread's own registered stack, leaving a separate upper reserve for the scheduler's native call stack. SDL's documented Vita backend permits a 32 MiB thread stack. With 8 MiB coroutine stacks, this requires a bounded per-thread stack pool (for example, up to three coroutine blocks plus a 4 MiB scheduler reserve). Use `sceKernelGetThreadInfo` to obtain the stack range, validate the current native SP is inside it, and only then hand out aligned blocks via Minicoro's custom allocator. This avoids putting the coroutine SP outside the kernel-managed thread stack range without changing Minicoro's ARM context-switch assembly.
+
+Important constraints:
+- A single 8 MiB coroutine cannot simply be placed in the existing 4 MiB SDL stack.
+- Multiple emulated DS threads require separate coroutine stack regions; a single 8 MiB block is not a complete solution.
+- The proposed pool capacity must be checked against actual Chrono Trigger thread creation. If more than three simultaneous coroutine slots are required, the pool design/stack sizes need adjustment.
+- Do not interpret the 32 MiB SDL limit as evidence that 32 MiB is necessarily available in the process budget. A Vita build and runtime allocation test are required.
+
+References inspected:
+- VitaSDK user thread-manager API: `sceKernelGetThreadInfo`, `SceKernelThreadInfo.stack` and `stackSize`.
+- SDL3 Vita thread backend: `src/thread/vita/SDL_systhread.c` (32 MiB maximum; kernel thread creation).
+- Upstream Egg of Time `runtime/thread.c` and `runtime/third_party/minicoro.h` (ARM EABI stack switch and allocator callbacks).
