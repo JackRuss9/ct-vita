@@ -38,11 +38,32 @@ edit("runtime/game_build.c",
     }''',
 "resolve relative Vita ROM arguments inside ux0:/data/ct")
 
-# Vita's native mount syntax is ux0:data/... (without a slash after the colon).
+edit("runtime/game_build.c",
+'''    int ok = rt_load_rom(rom) || (!rom_arg && rt_load_rom(DEFAULT_ROM));''',
+'''    rt_log("rom: argv='%s' data_dir='%s' resolved='%s'",
+           rom_arg ? rom_arg : "(null)", rt_data_dir(), rom);
+    int ok = rt_load_rom(rom) || (!rom_arg && rt_load_rom(DEFAULT_ROM));''',
+"diagnose Vita ROM argument and resolved path")
+
+# Keep exactly one Vita directory branch. Earlier revisions could insert
+# duplicate branches because path normalisation changed the patch anchor.
 main_c = ROOT / "runtime/main.c"
 main_text = main_c.read_text()
-main_text = main_text.replace('"ux0:/data/ct/"', '"ux0:data/ct/"')
+vita_native = """#elif defined(__vita__)
+static void find_dirs(void) {
+    /* Keep ROM, saves, states and log beside the user's ROM on SD2Vita. */
+    snprintf(install_dir, sizeof install_dir, "%s", "ux0:data/ct/");
+    snprintf(data_dir, sizeof data_dir, "%s", "ux0:data/ct/");
+}
+"""
+vita_slash = vita_native.replace("ux0:data/ct/", "ux0:/data/ct/")
+main_text = main_text.replace(vita_native, "").replace(vita_slash, "")
+anchor = "#else\nstatic void find_dirs(void) {\n    const char *base = SDL_GetBasePath();"
+if anchor not in main_text:
+    raise SystemExit("Cannot safely normalise Vita find_dirs branch")
+main_text = main_text.replace(anchor, vita_native + anchor, 1)
 main_c.write_text(main_text)
+print("normalised: exactly one Vita writable data directory branch")
 
 edit("runtime/boot.c",
 '''    SDL_IOStream *f = SDL_IOFromFile(path, "rb");
@@ -71,20 +92,6 @@ edit("runtime/boot.c",
     }''',
 "Vita ROM path fallback and diagnostics")
 
-edit("runtime/main.c",
-'''#else
-static void find_dirs(void) {
-    const char *base = SDL_GetBasePath();''',
-'''#elif defined(__vita__)
-static void find_dirs(void) {
-    /* Keep ROM, saves, states and log beside the user's ROM on SD2Vita. */
-    snprintf(install_dir, sizeof install_dir, "%s", "ux0:/data/ct/");
-    snprintf(data_dir, sizeof data_dir, "%s", "ux0:/data/ct/");
-}
-#else
-static void find_dirs(void) {
-    const char *base = SDL_GetBasePath();''',
-"Vita writable data directory")
 
 edit("runtime/main.c",
 '''    SDL_SetNumberProperty(props, SDL_PROP_THREAD_CREATE_STACKSIZE_NUMBER, 64 << 20);''',
