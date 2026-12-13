@@ -73,6 +73,18 @@ This makes the logging-to-file path a plausible route to the observed `sceIoWrit
 3. If necessary, add narrowly scoped diagnostics around the custom `log_output()` file write (before/after `fputs`, with a recursion-safe mechanism) rather than increasing stack sizes speculatively.
 4. Keep the existing Minicoro stack diagnostics until the cause is established.
 
+
+### Follow-up: log file lifecycle and flush behavior (2026-12-13)
+
+Inspection of `runtime/main.c` (lines 145–191) confirms:
+- `log_file` is a static `FILE *`.
+- `open_log()` opens `<data_dir>/eggoftime.log` in write mode (`fopen(path, "w")`).
+- If opening succeeds, the code saves SDL's previous log callback (if not already saved) and installs the custom `log_output()` callback.
+- On Vita, `log_output()` does not forward to the previous callback; it formats the message into a 4096-byte local buffer, calls `fputs(line, log_file)`, and then calls `fflush(log_file)` for every message.
+- `rt_set_data_dir()` restores the previous SDL callback, closes the old log file if open, and opens a new one.
+
+This confirms that every SDL log message after callback installation causes a stdio write followed by an explicit flush. It strengthens the logging path as a candidate for reaching `_write_r` / `sceIoWrite`, but does not establish that the ARM9 coroutine was the caller or that this path caused the crash. The next step is to trace the startup sequence and identify which logging calls can execute on the ARM9 thread before adding instrumentation.
+
 ## Build and dump identity
 
 The ELF at `build-vita/eggoftime` was verified to have the same SHA-256 as the copied `Downloads/eggoftime.elf` used for the second diagnostic build. Use the second dump (`psp2core-1797186161-0x00015138c3-eboot.bin.psp2dmp`) with that ELF for continued analysis. Do not substitute the older dump or the unrelated `ct_ref/eggoftime.elf` without verifying the binary identity.
