@@ -188,3 +188,29 @@ Consequently, the existing three-slot/32 MiB experiment is not yet a generally v
 The VitaSDK user API documents `sceKernelGetThreadInfo` fields `stack` and `stackSize`, and `sceKernelGetThreadStackFreeSize`, but does not document the precise stack-end convention or whether the reported range can safely be repurposed for independent coroutine stacks. The SDL 3.4.16 Vita backend passes the requested stack size to `sceKernelCreateThread` and clamps it to 32 MiB maximum. Neither source proves that arbitrary portions of the native stack can safely be used as coroutine storage.
 
 No code patch or VPK has been produced from this review.
+
+
+### Next diagnostic: compare Vita stack accounting on native and Minicoro SP (2026-12-13)
+
+A new local patch helper, `tools/patch_vita_stack_query.py`, has been added. It modifies only `runtime/thread.c` and is intended to be run from the Chrono Trigger/Egg of Time checkout:
+
+```sh
+python3 ../ct-vita/tools/patch_vita_stack_query.py --check
+python3 ../ct-vita/tools/patch_vita_stack_query.py
+```
+
+The diagnostic calls `sceKernelGetThreadStackFreeSize(sceKernelGetThreadId())` twice on the same SDL/Vita thread:
+1. Before the first `mco_resume()`, while SP is on the registered native SDL stack.
+2. At the start of `coro_entry()`, after Minicoro has switched SP to its heap-backed coroutine stack.
+
+It records the thread ID, returned free-size/error value, and a local SP probe for each stage. It deliberately does not log from the coroutine stage. The two results are printed only after `mco_resume()` returns to the native stack, avoiding a diagnostic log write from the alternate stack. If the coroutine-side query itself triggers the failure, the resulting core dump should capture that failure point.
+
+Interpretation:
+- Same thread ID is expected; Minicoro changes SP, not the underlying Vita kernel thread.
+- A sensible native result and a coroutine result that is an error, anomalous, or associated with a different stack accounting value would support an interaction between the kernel stack-accounting API and the alternate SP.
+- Similar plausible values would weaken that hypothesis, but would not by themselves prove all syscalls are safe from the coroutine stack.
+- If the game crashes before the first coroutine yield, the post-resume log will not be emitted; inspect the new core dump and the probe globals in the matching ELF if necessary.
+
+This is a diagnostic only: it does not change stack sizes, allocation strategy, scheduling, or logging behavior. It has been committed to the documentation/experimentation repository, but has **not** been applied to the user's local checkout, compiled, or tested on the Vita.
+
+**Chronology correction:** the earlier paragraph above saying the original dump was unavailable and requesting its STACK_INFO note is superseded by the later extracted-note section. The verified ARM9 record is peak 5,124 bytes and current 0 bytes; do not treat the earlier request as still outstanding. Likewise, the later Minicoro SP analysis supersedes any suggestion that the captured SP was close to exhausting the 8 MiB coroutine stack.
