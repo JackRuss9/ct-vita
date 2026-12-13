@@ -301,3 +301,15 @@ python3 ../ct-vita/tools/patch_vita_stack_query.py --check
 ```
 
 Only after this check succeeds should the user run the same command without `--check`. The previous helper revision should not be used. This path correction has been reviewed statically but not executed against the user's local filesystem.
+
+
+
+### Local diff review: legacy probe helper mismatch (2026-12-13)
+
+The user's local diff after running `python3 tools/patch_vita_stack_query.py` does **not** match the reviewed helper revision documented above. It shows duplicate Vita SDK includes, duplicate probe storage/helper definitions, a duplicate coroutine probe call, an older address-of-local marker instead of architectural ARM SP capture, a coroutine-entry log, and an unconditional report after every `mco_resume()`.
+
+**Do not build this local diff.** The duplicate static definitions are expected to cause compilation errors, and the diagnostic does not match the intended one-shot probe.
+
+A strict repair helper has been added as `tools/repair_legacy_vita_stack_probe.py` (commit `9d23d038782eb5f3bec47f792e09f355a31c0cbc`). It recognizes only the exact duplicated legacy layout observed in the user's diff and refuses unexpected layouts. It collapses duplicate includes and coroutine calls, replaces the duplicate helper blocks with one probe that reads ARM `sp` directly inside the probe function, removes the coroutine-entry logger, and gates reporting to one emission after a successful coroutine sample.
+
+The helper supports `--check`; run that first from the Egg of Time checkout root. Only if it recognizes the exact legacy layout should it be run without `--check`. This is a source repair only; it has not been compiled or run on device. Existing `create` and `yield-error` diagnostics are retained.
