@@ -39,15 +39,25 @@ static volatile int vita_stack_probe_free[2];
 static volatile int vita_stack_probe_rc[2];
 static volatile uintptr_t vita_stack_probe_sp[2];
 static int vita_stack_probe_native_done;
+static int vita_stack_probe_coroutine_done;
+static int vita_stack_probe_reported;
+
+/* Read the architectural ARM stack pointer at this exact point. */
+static uintptr_t vita_read_sp(void) {
+    uintptr_t sp;
+    __asm__ volatile("mov %0, sp" : "=r"(sp));
+    return sp;
+}
 
 static void vita_stack_probe(int index) {
-    volatile unsigned char marker;
+    uintptr_t sp = vita_read_sp();
     SceUID id = sceKernelGetThreadId();
     int free_size = sceKernelGetThreadStackFreeSize(id);
     vita_stack_probe_id[index] = id;
     vita_stack_probe_free[index] = free_size;
     vita_stack_probe_rc[index] = free_size < 0 ? free_size : 0;
-    vita_stack_probe_sp[index] = (uintptr_t)&marker;
+    vita_stack_probe_sp[index] = sp;
+    if (index == 1) vita_stack_probe_coroutine_done = 1;
 }
 
 static void vita_stack_probe_report(void) {
@@ -72,7 +82,7 @@ replace_once(
 )
 replace_once(
     "        rt_cur_cpu = &cur->cpu;\n        if (prev && prev->dead) thread_free(prev);\n        mco_resume(cur->co);\n",
-    "        rt_cur_cpu = &cur->cpu;\n        if (prev && prev->dead) thread_free(prev);\n#ifdef __vita__\n        if (!vita_stack_probe_native_done) {\n            vita_stack_probe(0); /* registered SDL thread stack, before switching SP */\n            vita_stack_probe_native_done = 1;\n        }\n#endif\n        mco_resume(cur->co);\n#ifdef __vita__\n        vita_stack_probe_report(); /* back on the registered native stack */\n#endif\n",
+    "        rt_cur_cpu = &cur->cpu;\n        if (prev && prev->dead) thread_free(prev);\n#ifdef __vita__\n        if (!vita_stack_probe_native_done) {\n            vita_stack_probe(0); /* registered SDL thread stack, before switching SP */\n            vita_stack_probe_native_done = 1;\n        }\n#endif\n        mco_resume(cur->co);\n#ifdef __vita__\n        if (vita_stack_probe_coroutine_done && !vita_stack_probe_reported) {\n            vita_stack_probe_report(); /* report once, after returning to native SP */\n            vita_stack_probe_reported = 1;\n        }\n#endif\n",
     "probe native stack and report after coroutine yields",
 )
 
