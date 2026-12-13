@@ -5,10 +5,21 @@ import argparse
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--check", action="store_true", help="validate patch anchors without writing")
+parser.add_argument(
+    "--root",
+    type=Path,
+    default=Path.cwd(),
+    help="Egg of Time checkout root (default: current working directory)",
+)
 args = parser.parse_args()
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = args.root.resolve()
 path = ROOT / "runtime/thread.c"
+if not path.is_file():
+    raise SystemExit(
+        f"Runtime source not found: {path}\n"
+        "Run this helper from the Egg of Time checkout root or pass --root."
+    )
 src = path.read_text()
 
 def replace_once(old, new, label):
