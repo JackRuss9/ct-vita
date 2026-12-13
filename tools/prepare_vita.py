@@ -69,13 +69,11 @@ main_text = main_text.replace(anchor, vita_native + anchor, 1)
 main_c.write_text(main_text)
 print("normalised: exactly one Vita writable data directory branch")
 
+import re
 boot_c = ROOT / "runtime/boot.c"
 boot_text = boot_c.read_text()
-boot_old = '''    SDL_IOStream *f = SDL_IOFromFile(path, "rb");
-    if (!f) return 0;
-    Sint64 size = SDL_GetIOSize(f);
-    if (size < 0x200) { SDL_CloseIO(f); return 0; }'''
-boot_new = '''    SDL_IOStream *f = SDL_IOFromFile(path, "rb");
+boot_new_prefix = '''int rt_load_rom(const char *path) {
+    SDL_IOStream *f = SDL_IOFromFile(path, "rb");
 #ifdef __vita__
     /* Try both Vita path spellings: ux0:data/... and ux0:/data/.... */
     if (!f && strncmp(path, "ux0:/", 5) == 0) {
@@ -96,32 +94,16 @@ boot_new = '''    SDL_IOStream *f = SDL_IOFromFile(path, "rb");
         rt_log("rom: cannot open '%s': %s", path, SDL_GetError());
         return 0;
     }
-    Sint64 size = SDL_GetIOSize(f);
-    if (size < 0x200) {
-        rt_log("rom: file too small (%lld bytes): %s", (long long)size, path);
-        SDL_CloseIO(f);
-        return 0;
-    }'''
-legacy_start = '''#ifdef __vita__
-    /* Vita's native mount syntax is ux0:data/...; tolerate paths with ux0:/ too. */'''
-legacy_end = '''    if (!f) {
-        rt_log("rom: cannot open '%s': %s", path, SDL_GetError());
-        return 0;
-    }'''
-if boot_new in boot_text:
+'''
+boot_pattern = r'int rt_load_rom\(const char \*path\) \{\n.*?(?=    Sint64 size = SDL_GetIOSize\(f\);)'
+if boot_new_prefix in boot_text:
     print("already applied: Vita ROM path fallback and diagnostics")
-elif boot_old in boot_text:
-    boot_text = boot_text.replace(boot_old, boot_new, 1)
-    boot_c.write_text(boot_text)
-    print("patched: Vita ROM path fallback and diagnostics")
-elif legacy_start in boot_text and legacy_end in boot_text:
-    x = boot_text.index(legacy_start)
-    y = boot_text.index(legacy_end, x) + len(legacy_end)
-    boot_text = boot_text[:x] + boot_new[boot_new.index("#ifdef __vita__"):boot_new.index("    Sint64 size = SDL_GetIOSize(f);")] + boot_text[y:]
-    boot_c.write_text(boot_text)
-    print("updated legacy Vita ROM path fallback")
 else:
-    raise SystemExit("Cannot safely patch runtime/boot.c: neither baseline nor known previous Vita patch found")
+    boot_text, count = re.subn(boot_pattern, boot_new_prefix, boot_text, count=1, flags=re.S)
+    if count != 1:
+        raise SystemExit("Cannot safely patch runtime/boot.c: could not locate rt_load_rom opening block")
+    boot_c.write_text(boot_text)
+    print("patched: replace rt_load_rom opening block; path retries now run before failure return")
 
 
 edit("runtime/main.c",
