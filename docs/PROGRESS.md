@@ -1,0 +1,44 @@
+# Progress log
+
+## 2026-12-13 — European ROM extraction and recompilation
+
+### Verified environment and inputs
+- Upstream base: Egg of Time, commit `fa378d7` (2026-12-13).
+- ROM region: Europe, game code YQUP.
+- Expected and previously verified ROM SHA-1: `a6c69d789a6f2e31b27fba950423bea3c2f30a37`.
+- ROM extraction with `dsd` v0.12.1 completed successfully into the local `extract/` directory.
+- The standalone SDL3/GXM smoke-test VPK was already run successfully on the target PS Vita.
+
+### Recompiler result
+Command executed:
+
+```bash
+python3 -I tools/recomp/recomp.py "$PWD" "$PWD/build-vita/gen" --extract "$PWD/extract" --no-comments
+```
+
+Reported output:
+
+```text
+functions=9021 entry_copies=8 insns=563208 unimpl=1073 linear_fallback=8 files=50 time=2.8s
+  unimpl  923 m_ov008_whole_any
+  unimpl  150 m_mobiclip_itcm_any
+```
+
+- Recompilation completed successfully (exit status 0; chained `&&` commands ran).
+- 9,021 functions processed.
+- 563,208 instructions processed.
+- 50 generated C source files.
+- Generated output directory size: 49 MiB.
+- 8 entry copies and 8 linear fallbacks reported.
+- 1,073 instructions/functions are reported under `unimpl`, grouped in the output as 923 for `m_ov008_whole_any` and 150 for `m_mobiclip_itcm_any`.
+
+### Interpretation / caveats
+- This confirms successful code generation, not a successful Vita compile or playable game.
+- The two reported unimplemented groups appear associated with overlay 008 and Mobiclip ITCM from their labels. Their runtime impact has not yet been established; do not assume they are harmless or fatal without tracing their call paths and testing.
+- The generated directory is local build output and must remain uncommitted.
+
+### Next investigation
+1. Inspect the complete generated output inventory, including headers and any generated CMake/source-list files.
+2. Inspect the upstream build/runtime interface and determine whether generated C files can be statically linked into the Vita executable.
+3. Identify the exact purpose and call paths of the two unimplemented groups before deciding whether they block boot/gameplay.
+4. Proceed to the first real game build, reusing the already validated SDL3/GXM setup rather than repeating the standalone graphics test.
