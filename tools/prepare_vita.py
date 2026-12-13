@@ -113,7 +113,7 @@ size_log = '''#ifdef __vita__
 if size_log in boot_text:
     print("already applied: Vita ROM open and file size diagnostics")
 else:
-    size_pattern = r'    Sint64 size = SDL_GetIOSize\(f\);\n[ \t]*if \(size < 0x200\) \{?[^\n]*\}?'
+    size_pattern = r'    Sint64 size = SDL_GetIOSize\\(f\\);\\n    if \\(size < 0x200\\) \\{.*?\\n    \\}'
     size_replacement = '''    Sint64 size = SDL_GetIOSize(f);
 #ifdef __vita__
     rt_log("rom: opened '%s'; SDL_GetIOSize=%lld", path, (long long)size);
@@ -125,34 +125,56 @@ else:
         SDL_CloseIO(f);
         return 0;
     }'''
-    boot_text, count = re.subn(size_pattern, size_replacement, boot_text, count=1)
+    boot_text, count = re.subn(size_pattern, size_replacement, boot_text, count=1, flags=re.S)
     if count != 1:
         raise SystemExit("Cannot safely patch runtime/boot.c: could not locate ROM size check")
     boot_c.write_text(boot_text)
     print("patched: Vita ROM open and file size diagnostics")
 
 boot_text = boot_c.read_text()
-read_log = '''#ifdef __vita__
-    rt_log("rom: read complete: %zu bytes from '%s'", got, path);
-#endif'''
-if read_log in boot_text:
-    print("already applied: Vita ROM read diagnostics")
+if "size_t total = 0;" in boot_text and "rom: read stalled" in boot_text:
+    print("already applied: chunked ROM reads with diagnostics")
 else:
-    read_pattern = r'    if \(got != \(size_t\)size\) return 0;'
-    read_replacement = '''    if (got != (size_t)size) {
+    read_diag_pattern = r'    size_t got = rt_rom\\.data \\? SDL_ReadIO\\(f, rt_rom\\.data, \\(size_t\\)size\\) : 0;\\n    SDL_CloseIO\\(f\\);\\n    if \\(got != \\(size_t\\)size\\) \\{.*?\\n#endif'
+    read_plain_pattern = r'    size_t got = rt_rom\\.data \\? SDL_ReadIO\\(f, rt_rom\\.data, \\(size_t\\)size\\) : 0;\\n    SDL_CloseIO\\(f\\);\\n    if \\(got != \\(size_t\\)size\\) return 0;'
+    read_replacement = '''    if (!rt_rom.data) {
 #ifdef __vita__
-        rt_log("rom: short read '%s': expected %lld bytes, got %zu", path, (long long)size, got);
+        rt_log("rom: allocation failed for %llu bytes", (unsigned long long)size);
 #endif
+        SDL_CloseIO(f);
+        rt_rom.size = 0;
         return 0;
     }
+    size_t total = 0;
+    while (total < (size_t)size) {
+        size_t remaining = (size_t)size - total;
+        size_t chunk = remaining > 65536 ? 65536 : remaining;
+        size_t got = SDL_ReadIO(f, rt_rom.data + total, chunk);
+        if (got == 0) {
 #ifdef __vita__
-    rt_log("rom: read complete: %zu bytes from '%s'", got, path);
+            rt_log("rom: read stalled at %llu/%llu bytes; SDL status=%d error='%s'",
+                   (unsigned long long)total, (unsigned long long)size,
+                   (int)SDL_GetIOStatus(f), SDL_GetError());
+#endif
+            SDL_CloseIO(f);
+            free(rt_rom.data);
+            rt_rom.data = NULL;
+            rt_rom.size = 0;
+            return 0;
+        }
+        total += got;
+    }
+    SDL_CloseIO(f);
+#ifdef __vita__
+    rt_log("rom: read complete: %llu bytes from '%s'", (unsigned long long)total, path);
 #endif'''
-    boot_text, count = re.subn(read_pattern, read_replacement, boot_text, count=1)
+    boot_text, count = re.subn(read_diag_pattern, read_replacement, boot_text, count=1, flags=re.S)
     if count != 1:
-        raise SystemExit("Cannot safely patch runtime/boot.c: could not locate ROM read check")
+        boot_text, count = re.subn(read_plain_pattern, read_replacement, boot_text, count=1)
+    if count != 1:
+        raise SystemExit("Cannot safely patch runtime/boot.c: could not locate complete ROM read block")
     boot_c.write_text(boot_text)
-    print("patched: Vita ROM read diagnostics")
+    print("patched: chunked ROM reads with SDL status diagnostics")
 
 
 edit("runtime/main.c",
