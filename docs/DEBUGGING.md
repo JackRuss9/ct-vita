@@ -173,3 +173,18 @@ The `vita-crashdump` parser source confirms the `STACK_INFO` note format: a head
 The original second dump is not currently attached in the active conversation files, so the counters cannot be extracted from the data available here. Do not infer peak/current stack usage from the parser's stack-range output. Next required input: the original `psp2core-1797186161-0x00015138c3-eboot.bin.psp2dmp` file, or an extraction of its `STACK_INFO` note for thread `0x400101dd`.
 
 No source patch or VPK change has been made as part of this investigation.
+
+
+### Interpretation correction and Minicoro allocator review (2026-12-13)
+
+The ARM EABI Minicoro context setup was inspected directly. On Vita, `_mco_makectx()` initializes the coroutine SP to `stack_base + stack_size`; the ARM stack grows downward. Therefore, the captured SP being only `0x11e0` below the coroutine stack's upper boundary means approximately 4.6 KiB of stack has been consumed from its initial top, **not** that the coroutine is nearly out of stack. The `STACK_INFO` peak value of 5,124 bytes is consistent in scale with that shallow stack use. This further rules against an 8 MiB Minicoro stack exhaustion at the captured point.
+
+The Minicoro ARM EABI switch assembly explicitly saves the outgoing SP and loads the incoming SP (`str sp` / `ldr sp`). The stack is a manually switched user-space stack; the Vita kernel thread remains the same SDL-created thread.
+
+Review of `tools/patch_vita_coroutine_stack.py` found an important capacity limitation: it reserves only three coroutine allocation slots, whereas `runtime/thread.c` supports up to 64 simultaneously allocated emulated game threads (`MAX_THREADS = 64`). If the game creates a fourth live emulated thread, the experimental allocator will fail with "coroutine stack pool exhausted". The current patch also places slot 0 at the aligned low end of the reported native stack without an explicit low-end guard reserve; this must be reviewed before relying on it, because the SDK documentation does not specify whether the returned stack range includes any kernel guard/sentinel area.
+
+Consequently, the existing three-slot/32 MiB experiment is not yet a generally valid solution for the runtime. It may still serve as a narrowly scoped diagnostic test during early boot, but it must not be presented as a complete implementation. A production solution needs either (a) a measured, defensible per-coroutine stack size and capacity that fits the real maximum concurrent thread count, or (b) a different stack-switching architecture that keeps the active SP within the native thread's registered range without reserving a full 8 MiB block for every emulated thread.
+
+The VitaSDK user API documents `sceKernelGetThreadInfo` fields `stack` and `stackSize`, and `sceKernelGetThreadStackFreeSize`, but does not document the precise stack-end convention or whether the reported range can safely be repurposed for independent coroutine stacks. The SDL 3.4.16 Vita backend passes the requested stack size to `sceKernelCreateThread` and clamps it to 32 MiB maximum. Neither source proves that arbitrary portions of the native stack can safely be used as coroutine storage.
+
+No code patch or VPK has been produced from this review.
