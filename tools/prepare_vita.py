@@ -135,7 +135,7 @@ boot_text = boot_c.read_text()
 if "size_t total = 0;" in boot_text and "rom: read stalled" in boot_text:
     print("already applied: chunked ROM reads with diagnostics")
 else:
-    read_diag_pattern = r'    size_t got = rt_rom\\.data \\? SDL_ReadIO\\(f, rt_rom\\.data, \\(size_t\\)size\\) : 0;.*?    rt_log\\("rom: read complete: %zu bytes from .+?; path\\);\\n#endif'
+    read_diag_pattern = r'    size_t got = rt_rom\\.data \\? SDL_ReadIO\\(f, rt_rom\\.data, \\(size_t\\)size\\) : 0;.*?    rt_log\\("rom: read complete: %zu bytes from \'%s\'", got, path\\);\\n#endif'
     read_plain_pattern = r'    size_t got = rt_rom\\.data \\? SDL_ReadIO\\(f, rt_rom\\.data, \\(size_t\\)size\\) : 0;\\n    SDL_CloseIO\\(f\\);\\n    if \\(got != \\(size_t\\)size\\) return 0;'
     read_replacement = '''    if (!rt_rom.data) {
 #ifdef __vita__
