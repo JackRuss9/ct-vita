@@ -22,6 +22,39 @@ edit("runtime/game_build.c",
 #endif''',
 "Vita ROM path (ux0:/data/ct/ct.nds)")
 
+# Vita's native mount syntax is ux0:data/... (without a slash after the colon).
+main_c = ROOT / "runtime/main.c"
+main_text = main_c.read_text()
+main_text = main_text.replace('"ux0:/data/ct/"', '"ux0:data/ct/"')
+main_c.write_text(main_text)
+
+edit("runtime/boot.c",
+'''    SDL_IOStream *f = SDL_IOFromFile(path, "rb");
+    if (!f) return 0;
+    Sint64 size = SDL_GetIOSize(f);
+    if (size < 0x200) { SDL_CloseIO(f); return 0; }''',
+'''    SDL_IOStream *f = SDL_IOFromFile(path, "rb");
+#ifdef __vita__
+    /* Vita's native mount syntax is ux0:data/...; tolerate paths with ux0:/ too. */
+    if (!f && strncmp(path, "ux0:/", 5) == 0) {
+        char vita_path[1024];
+        snprintf(vita_path, sizeof vita_path, "ux0:%s", path + 5);
+        f = SDL_IOFromFile(vita_path, "rb");
+        if (f) rt_log("rom: opened with native Vita path %s", vita_path);
+    }
+#endif
+    if (!f) {
+        rt_log("rom: cannot open '%s': %s", path, SDL_GetError());
+        return 0;
+    }
+    Sint64 size = SDL_GetIOSize(f);
+    if (size < 0x200) {
+        rt_log("rom: file too small (%lld bytes): %s", (long long)size, path);
+        SDL_CloseIO(f);
+        return 0;
+    }''',
+"Vita ROM path fallback and diagnostics")
+
 edit("runtime/main.c",
 '''#else
 static void find_dirs(void) {
