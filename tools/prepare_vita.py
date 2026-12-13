@@ -105,6 +105,35 @@ else:
     boot_c.write_text(boot_text)
     print("patched: replace rt_load_rom opening block; path retries now run before failure return")
 
+edit("runtime/boot.c",
+'''    Sint64 size = SDL_GetIOSize(f);
+    if (size < 0x200) { SDL_CloseIO(f); return 0; }''',
+'''    Sint64 size = SDL_GetIOSize(f);
+#ifdef __vita__
+    rt_log("rom: opened '%s'; SDL_GetIOSize=%lld", path, (long long)size);
+#endif
+    if (size < 0x200) {
+#ifdef __vita__
+        rt_log("rom: rejected '%s': file size %lld is below 512 bytes", path, (long long)size);
+#endif
+        SDL_CloseIO(f);
+        return 0;
+    }''',
+"log Vita ROM open and file size")
+
+edit("runtime/boot.c",
+'''    if (got != (size_t)size) return 0;''',
+'''    if (got != (size_t)size) {
+#ifdef __vita__
+        rt_log("rom: short read '%s': expected %lld bytes, got %zu", path, (long long)size, got);
+#endif
+        return 0;
+    }
+#ifdef __vita__
+    rt_log("rom: read complete: %zu bytes from '%s'", got, path);
+#endif''',
+"log Vita ROM read result")
+
 
 edit("runtime/main.c",
 '''    default_log_output(default_log_userdata, category, priority, message);''',
