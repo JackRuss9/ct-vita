@@ -130,3 +130,16 @@ This is an experiment to test the registered-stack hypothesis, not a confirmed f
 The captured `eggoftime.log` includes the `VITA_DIAG entry` message emitted from inside `coro_entry()`. Since the Vita log callback explicitly calls `fflush()` for each line, at least one log write/flush completed while SP was on the Minicoro stack. Therefore, a blanket rule that Vita rejects every syscall made from a heap-backed coroutine stack is not supported and is weakened by the observed log. The `sceIoWrite` PC may correspond to a later write or a different call site; the fallback LR remains unverified.
 
 The coredump format also has a `STACK_INFO` note containing per-thread peak and current stack-use counters. The next high-value check is to extract those values for `arm9` from the existing second dump. That will help distinguish actual native-thread stack exhaustion from the parser's stop-reason label and the coroutine's independent stack bounds before committing to the 32 MiB/native-stack allocator experiment.
+
+
+### Second dump: registered native stack vs captured SP (2026-12-13)
+
+The user ran `psp2-core-parse stack --json` on the second dump. It reports:
+- `arm9` native registered stack: `[0x92901000, 0x92d01000)`, exactly 4 MiB.
+- Captured SP: `0x8efdae70`, which is outside that native range by `0x3926190` bytes below its lower boundary.
+- The SP remains inside the Minicoro allocation `[0x8e7dc050, 0x8efdc050)`, only `0x11e0` bytes below the Minicoro stack's upper boundary.
+- The 256-byte memory capture at SP includes the already-written `VITA_DIAG entry` log text, corroborating that the coroutine had entered and executed its first diagnostic log.
+
+This strongly establishes that the crash snapshot's SP was on Minicoro's alternate stack, not the Vita-registered `arm9` stack. It does not by itself prove why the kernel assigned stop reason `0x10006`, but it makes a registered-stack bounds issue a materially stronger explanation than ordinary exhaustion of the 8 MiB Minicoro stack. The coredump's `STACK_INFO` usage counters are not included in this parser output, so no peak/current usage conclusion can be drawn from this command.
+
+The experiment script `tools/patch_vita_coroutine_stack.py` now supports `--check`, which validates every expected source anchor without modifying local files. Latest revision: `ce704ff180fa581ee85e3b7b27b84229df66fd69`. Only after the check succeeds should the patch be applied. It requests a 32 MiB native `arm9` stack and places up to three complete Minicoro allocation blocks (each including coroutine metadata and its 8 MiB stack) in the lower part, preserving 4 MiB at the top for the native dispatcher. This remains an experimental workaround and must be validated on device.
