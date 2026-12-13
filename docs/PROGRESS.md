@@ -55,3 +55,13 @@ The successful recompilation produced these key artifacts:
 - Total generated directory size: 49 MiB.
 
 This confirms the expected generated dispatch/header/source-list artifacts and split C translation units exist. It does not establish the correct Vita link strategy; inspect `sources.cmake` and the upstream CMake/runtime loader before selecting static linking or a dynamic module. Generated files remain local and uncommitted.
+
+
+## 2026-12-13 — First Vita CMake configure and platform dependency correction
+
+- Installed Capstone 5.0.9 in the existing Python virtual environment at `~/vita-profiling/.venv`.
+- CMake configuration succeeded when explicitly passed `-DPython3_EXECUTABLE="$HOME/vita-profiling/.venv/bin/python"`; the recompiler ran and regenerated 50 source files (9,021 functions, 563,208 instructions).
+- First cross-compile reached the build stage but failed in `third_party/rl_achievements/rl_achievements.c` because that desktop RecompLauncher bridge includes POSIX `sys/un.h`, which is not provided by VitaSDK.
+- Important distinction: `EGG_RETROACHIEVEMENTS=OFF` disables the online rcheevos integration, but upstream CMake still unconditionally creates and links the separate RecompLauncher event bridge (`rl_achievements`). It is not the same feature.
+- Vita adaptation now skips building/linking that desktop-only bridge and compiles Egg of Time's own local achievements without RecompLauncher notifications on Vita. This preserves the game's local achievement system while removing the unsupported Unix-domain-socket dependency.
+- This is a source-level correction, not yet build-verified. Next step: rerun the adaptation script, configure with the venv Python path, and compile again. No Vita VPK has been produced yet.
