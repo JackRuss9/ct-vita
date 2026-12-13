@@ -123,3 +123,10 @@ References inspected:
 Added `tools/patch_vita_coroutine_stack.py` in the ct-vita repository (latest patch commit `efc13a4326d7b35c0b2a285d7e759e35bc3a7340`). It applies a bounded experimental allocator in `runtime/thread.c`: query the current Vita thread's registered stack with `sceKernelGetThreadInfo`, validate the current native SP against the reported range, and allocate up to three 8 MiB Minicoro blocks from the lower portion of that native stack while reserving 4 MiB at the top for the dispatcher. It also raises the SDL `arm9` thread stack request from 4 MiB to 32 MiB, the maximum accepted by SDL's Vita backend.
 
 This is an experiment to test the registered-stack hypothesis, not a confirmed final architecture. The patch has not been compiled or run in this environment. It will fail coroutine creation explicitly if the Vita stack query is invalid, the reported stack range does not contain the native SP, the stack budget is insufficient, or the game requests more than three coroutine slots. Inspect the local diff and compile before installing the VPK.
+
+
+### Qualification: coroutine logging did execute successfully (2026-12-13)
+
+The captured `eggoftime.log` includes the `VITA_DIAG entry` message emitted from inside `coro_entry()`. Since the Vita log callback explicitly calls `fflush()` for each line, at least one log write/flush completed while SP was on the Minicoro stack. Therefore, a blanket rule that Vita rejects every syscall made from a heap-backed coroutine stack is not supported and is weakened by the observed log. The `sceIoWrite` PC may correspond to a later write or a different call site; the fallback LR remains unverified.
+
+The coredump format also has a `STACK_INFO` note containing per-thread peak and current stack-use counters. The next high-value check is to extract those values for `arm9` from the existing second dump. That will help distinguish actual native-thread stack exhaustion from the parser's stop-reason label and the coroutine's independent stack bounds before committing to the 32 MiB/native-stack allocator experiment.
