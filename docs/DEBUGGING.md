@@ -21,7 +21,7 @@ VITA_DIAG create slot=0 co=0x8e7dbb38 stack=0x8e7dc050 size=8388608
 VITA_DIAG entry co=0x8e7dbb38 sp=0x8efdc02f stack=0x8e7dc050 size=8388608
 ```
 
-The core dump reports the ARM9 thread SP as `0x8efdae70`. This address lies inside the coroutine stack range `[0x8e7dc050, 0x8efdc050)`, approximately 74 KiB below its upper boundary. Therefore, the captured SP being outside the native SDL thread stack is expected while execution is on the Minicoro stack; it does not by itself prove that the coroutine stack has overflowed.
+The core dump reports the ARM9 thread SP as `0x8efdae70`. This address lies inside the coroutine stack range `[0x8e7dc050, 0x8efdc050)`, `0x11e0` (4,576 bytes) below its upper boundary. Therefore, the captured SP being outside the native SDL thread stack is expected while execution is on the Minicoro stack; it does not by itself prove that the coroutine stack has overflowed.
 
 No `VITA_DIAG yield-error` message was present in the captured log. The Minicoro yield result therefore has not yet identified the failure.
 
@@ -143,3 +143,16 @@ The user ran `psp2-core-parse stack --json` on the second dump. It reports:
 This strongly establishes that the crash snapshot's SP was on Minicoro's alternate stack, not the Vita-registered `arm9` stack. It does not by itself prove why the kernel assigned stop reason `0x10006`, but it makes a registered-stack bounds issue a materially stronger explanation than ordinary exhaustion of the 8 MiB Minicoro stack. The coredump's `STACK_INFO` usage counters are not included in this parser output, so no peak/current usage conclusion can be drawn from this command.
 
 The experiment script `tools/patch_vita_coroutine_stack.py` now supports `--check`, which validates every expected source anchor without modifying local files. Latest revision: `ce704ff180fa581ee85e3b7b27b84229df66fd69`. Only after the check succeeds should the patch be applied. It requests a 32 MiB native `arm9` stack and places up to three complete Minicoro allocation blocks (each including coroutine metadata and its 8 MiB stack) in the lower part, preserving 4 MiB at the top for the native dispatcher. This remains an experimental workaround and must be validated on device.
+
+
+### Follow-up: SDL stack request reconciled with the dump (2026-12-13)
+
+The user's local diff of `runtime/main.c` confirms that the Vita build explicitly requests a 4 MiB SDL `arm9` stack (`4 << 20`), with the 64 MiB request retained only for non-Vita builds. The second dump reports the same 4 MiB native stack range, `[0x92901000, 0x92d01000)`. Therefore, the 4 MiB dump range is consistent with the local source and is not evidence of SDL ignoring a 64 MiB request. The upstream 64 MiB setting must not be used to reason about this local Vita build.
+
+The installed VitaSDK SDL package is version 3.4.16 and links statically from `/usr/local/vitasdk/arm-vita-eabi/lib/libSDL3.a`. Inspection of SDL 3.4.16's generic thread creation code and Vita backend shows that the stack-size property is propagated and the Vita backend clamps requests to a maximum of 32 MiB. In this build the request is already 4 MiB, so the clamp is not relevant to the observed value.
+
+The `vita-crashdump` parser source confirms the `STACK_INFO` note format: a header with a count at offset 4, followed by 16-byte entries containing an unknown 32-bit field, thread ID, peak stack use, and current stack use. The relevant thread ID in the dump is `0x400101dd` (`arm9`). The local `psp2-core-parse stack --json` output does not expose these counters.
+
+The original second dump is not currently attached in the active conversation files, so the counters cannot be extracted from the data available here. Do not infer peak/current stack usage from the parser's stack-range output. Next required input: the original `psp2core-1797186161-0x00015138c3-eboot.bin.psp2dmp` file, or an extraction of its `STACK_INFO` note for thread `0x400101dd`.
+
+No source patch or VPK change has been made as part of this investigation.
