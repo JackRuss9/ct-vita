@@ -74,3 +74,12 @@ This confirms the expected generated dispatch/header/source-list artifacts and s
 - Updated `tools/prepare_vita.py` to resolve relative Vita ROM arguments against the writable data directory, while preserving absolute paths. On the Vita build this should resolve `ct.nds` to `ux0:/data/ct/ct.nds`.
 - The game runtime's own `eggoftime.log` is configured to use the Vita data directory `ux0:/data/ct/`. The separate `SDL_Log.txt` appears to come from SDL's platform logging output; its destination is not configured by Egg of Time's `open_log()` and has not yet been changed.
 - This is a source/script change only. A new VPK still needs to be built and tested on the Vita; successful ROM loading is not yet verified.
+
+
+## 2026-12-13 — ROM path retry and SDL duplicate log
+
+- New Vita log confirms `argv=(null)`, data directory `ux0:data/ct/`, and resolved default ROM `ux0:data/ct/ct.nds`. The previous explanation that the launcher passed a bare `ct.nds` argument was incorrect.
+- The reported `cannot open 'ct.nds'` came from the desktop-style fallback attempt using the bare default name after the resolved-path attempt failed. The Vita build now avoids that misleading relative fallback.
+- Updated the ROM loader to try both Vita path spellings: `ux0:data/ct/ct.nds` and `ux0:/data/ct/ct.nds`, logging the alternate attempt and whichever spelling succeeds. This specifically tests the distinction raised by FileZilla's `/ux0:/data/ct` display.
+- Confirmed in SDL3 `src/SDL_log.c` that `SDL_PLATFORM_VITA` writes its default log output to `ux0:/data/SDL_Log.txt`. Egg of Time's own logger also writes `eggoftime.log`. The Vita adaptation now skips forwarding each message to SDL's default logger while retaining the application's `eggoftime.log`.
+- These are code/script changes only; the next clean Vita build must verify both path spellings and confirm that no new `SDL_Log.txt` is created.
