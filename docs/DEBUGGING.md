@@ -348,3 +348,39 @@ The suggested `psp2-core-parse libraries --address` lookup was attempted for bot
 
 
 Fourth diagnostic run (2026-12-13): both kernel queries were disabled on the coroutine stack, while the native-stack sample remained. The result is effectively identical to the prior run: only the coroutine creation line appears; the coroutine completion flag/report is never reached; the producer again classifies a stack overflow at SceLibKernel@1+0x6304 with LR SceLibKernel@1+0xa956 and SP 0x8eedbf00. The Minicoro stack still begins at 0x8e6dc050 and ends at 0x8eedc050, so SP is 0x150 below its top. This rules out the two explicit probe queries as the cause (assuming this VPK was built from the shown patched source). It does not prove that the stack is exhausted: the captured SP is near the initial top, and the fault is classified by the producer. Next investigate the Minicoro ARM context handoff / first-entry trampoline and verify the actual built ELF contains the new isolation code. Do not increase stack size or redesign allocation yet.
+
+
+### Static audit after ARM/Thumb and object-code inspection (2026-12-13)
+
+The user inspected the actual Vita object build-vita/CMakeFiles/eggoftime.dir/runtime/thread.c.obj.
+
+Confirmed:
+- ELF attributes identify ARMv7-A, Thumb-2, VFPv3/NEON, and Tag_ABI_VFP_args: VFP registers (hard-float PCS).
+- Effective target flags in flags.make are -O3 ... -O1; the later -O1 wins. No explicit -mfloat-abi override appears in the target flags; the VitaSDK default is hard-float.
+- _mco_switch and _mco_wrap_main are ARM-state assembly. _mco_main and coro_entry are Thumb functions (their ELF symbol values have bit 0 set).
+- The emitted switch saves/restores d8-d15, r4-r11, LR, and SP with offsets consistent with the hard-float _mco_ctxbuf layout.
+- _mco_wrap_main moves r4 to r0, r5 to ip, r6 to lr, then uses bx ip; _mco_main is Thumb and its symbol value is odd. _mco_main calls the coroutine callback with blx, also correctly supporting Thumb interworking.
+- Relocations for _mco_main, _mco_wrap_main, and coro_entry are consistent with their symbol states. No obvious ARM/Thumb pointer error or context-structure offset mismatch was found.
+- The object contains the expected diagnostic symbols and _mco_switch/_mco_wrap_main.
+
+This is a static consistency check, not proof that the linked runtime's initial context is correct. The user's find build-vita -type f -name '*.elf' returned no ELF files; the object file alone is not the final linked executable.
+
+### Reframing the failure location: boot callback, not necessarily Minicoro entry (2026-12-13)
+
+The current isolation run disables both explicit kernel-query calls in the coroutine probe, yet the same SceLibKernel PC/LR/SP failure occurs. The probe's coro_entry() executes before the call to boot_fn(&t->cpu), and its disassembly shows the probe stores followed by t->started = 1 before entering the boot callback.
+
+Upstream runtime/boot.c shows the boot callback sequence:
+1. Read the ARM9 header fields from the already-loaded ROM.
+2. Reset achievements.
+3. Copy the cartridge header and ARM9 image into emulated RAM.
+4. Write emulated firmware settings and console MAC.
+5. Reset hardware/video/widescreen/IPC/card/scheduler/CPU state.
+6. Set the emulated ARM9 temporary stack.
+7. Emit the first normal boot log with rt_log("boot: ARM9 ...").
+8. Enter the recompiled ARM9 code.
+
+Consequently, the repeated crash does not establish that the failure occurs inside _mco_switch, _mco_wrap_main, or even the first instructions of coro_entry. The current evidence is also compatible with a failure later in rt_boot, especially during a Vita file-I/O operation reached by the boot log, or while entering the recompiled ARM9 image. The earlier successful VITA_DIAG entry log proves at least one coroutine-side log write/flush completed in that older build, so a blanket rejection of all I/O from the alternate stack is not supported.
+
+To distinguish these cases, tools/patch_vita_boot_stage_markers.py (commit fe7e7acfcb44ebaca9666d249d0b4e5187a1e18b) inserts a single exported volatile marker vita_boot_diag_stage into runtime/boot.c. Values 1-8 mark entry, achievement reset completion, firmware copy completion, settings/MAC completion, hardware reset completion, boot-log return, immediately before recompiled ARM9 entry, and unexpected return from that entry. It adds no logging, syscalls, stack changes, or scheduler changes.
+
+The next device run should apply this helper only after --check passes, rebuild, and inspect the crash dump's captured value of vita_boot_diag_stage using the matching ELF. This will identify the last completed boot stage without adding calls on the alternate stack. Do not change Minicoro or stack allocation based on the current evidence.
