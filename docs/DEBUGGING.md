@@ -242,3 +242,28 @@ Interpretation discipline:
 - If the process crashes during the coroutine-side query, correlate the crash PC and captured SP with the matching ELF and Minicoro stack bounds before drawing conclusions.
 
 Next source-level improvement, if the first run is inconclusive: capture the actual ARM SP with a small ARM inline-assembly helper (rather than a C local marker), while keeping the syscall result and logging deferred to the native stack. Do not combine that change with stack-size or allocator changes in the same experiment.
+
+
+
+### Probe revision: capture the architectural ARM SP (2026-12-13)
+
+Updated `tools/patch_vita_stack_query.py` in commit `156abbcdf8d35d0ea0eb47eb8164f16714816e65`.
+
+The generated Vita diagnostic now captures the ARM `sp` register directly with GCC inline assembly:
+
+```c
+uintptr_t sp;
+__asm__ volatile("mov %0, sp" : "=r"(sp));
+```
+
+This replaces the previous address-of-local-variable proxy. The sample is taken in the probe function before the kernel stack-free query, so the recorded address corresponds to the actual active stack pointer at the measurement point (including the probe function's own frame).
+
+The report is also limited to one emission: after the first `mco_resume()` that successfully reaches `coro_entry()` and returns to the native scheduler stack. This avoids repeating the same two samples on every subsequent coroutine resume.
+
+Static review only:
+- The inline assembly is specifically for the 32-bit ARM Vita target; it is not portable C.
+- It captures SP at the point of the inline assembly, not at the instant of entering `coro_entry()` or inside the kernel syscall.
+- The kernel query remains the operation under test. If it crashes, the deferred log will not be emitted; inspect the matching core dump and, if retained in the dump, the probe globals.
+- No local source tree, compiler, linker, VPK, or PS Vita hardware was available to validate this revision. It has not been compiled or run.
+
+The next device run should apply the helper only after its `--check` passes, inspect the generated diff, build/install the VPK, and capture the complete log plus any new core dump. Do not combine this measurement-only revision with the experimental native-stack allocator or a stack-size change.
