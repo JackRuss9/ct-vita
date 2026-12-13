@@ -22,6 +22,22 @@ edit("runtime/game_build.c",
 #endif''',
 "Vita ROM path (ux0:/data/ct/ct.nds)")
 
+# Vita launchers may pass a bare filename (e.g. ct.nds) as argv[1]. Resolve
+# relative ROM arguments against the writable data directory, just like the default.
+edit("runtime/game_build.c",
+'''    if (rom_arg) snprintf(rom, sizeof rom, "%s", rom_arg);''',
+'''    if (rom_arg) {
+#ifdef __vita__
+        if (strchr(rom_arg, ':') == NULL && rom_arg[0] != '/')
+            data_path(rom, sizeof rom, rom_arg);
+        else
+            snprintf(rom, sizeof rom, "%s", rom_arg);
+#else
+        snprintf(rom, sizeof rom, "%s", rom_arg);
+#endif
+    }''',
+"resolve relative Vita ROM arguments inside ux0:/data/ct")
+
 # Vita's native mount syntax is ux0:data/... (without a slash after the colon).
 main_c = ROOT / "runtime/main.c"
 main_text = main_c.read_text()
