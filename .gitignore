@@ -1,0 +1,26 @@
+# User-provided copyrighted game data
+/rom/
+/extract/
+
+# Generated recompilation output and local build trees
+/build/
+/build-*/
+/gen/
+/generated/
+/game/
+
+# Local tools and downloaded binaries
+/tools/dsd/dsd
+
+# Vita build artifacts
+*.vpk
+*.self
+*.velf
+*.elf
+*.suprx
+
+# Local/editor files
+.venv/
+__pycache__/
+*.py[cod]
+.DS_Store
