@@ -144,6 +144,7 @@ target_link_libraries(eggoftime_game PRIVATE eggoftime)''',
 '''if(EGG_VITA)
     # Vita: statically link the ROM-specific recompilation.
     target_sources(eggoftime PRIVATE ${GEN_SOURCES})
+    target_compile_definitions(eggoftime PRIVATE __vita__)
     target_include_directories(eggoftime PRIVATE ${CMAKE_SOURCE_DIR}/runtime ${GEN_DIR})
     target_compile_options(eggoftime PRIVATE -O1 -w -fwrapv)
 else()
