@@ -342,3 +342,6 @@ Next discriminating step:
 3. Keep the report deferred to the native stack. Do not change stack sizes or allocator strategy in this experiment.
 
 New dump: `psp2core-1797191949-0x0001d13c19-eboot.bin.psp2dmp`. Matching runtime ELF: `eggoftime.elf` from the same build. The local dump/ELF binaries were not available to this documentation environment; facts above are transcribed from the user's complete parser output.
+
+
+The suggested `psp2-core-parse libraries --address` lookup was attempted for both addresses and returned `No matching libraries or entries`. Therefore the current dump's library export/NID index does not identify these internal SceLibKernel PCs; do not infer either call from the offsets alone. The next test disables both kernel queries only while running on the Minicoro stack, while retaining the native-stack query and direct SP capture. If that run reaches the deferred report, re-enable exactly one coroutine-side query per build to distinguish `sceKernelGetThreadId` from `sceKernelGetThreadStackFreeSize`.
