@@ -65,3 +65,12 @@ This confirms the expected generated dispatch/header/source-list artifacts and s
 - Important distinction: `EGG_RETROACHIEVEMENTS=OFF` disables the online rcheevos integration, but upstream CMake still unconditionally creates and links the separate RecompLauncher event bridge (`rl_achievements`). It is not the same feature.
 - Vita adaptation now skips building/linking that desktop-only bridge and compiles Egg of Time's own local achievements without RecompLauncher notifications on Vita. This preserves the game's local achievement system while removing the unsupported Unix-domain-socket dependency.
 - This is a source-level correction, not yet build-verified. Next step: rerun the adaptation script, configure with the venv Python path, and compile again. No Vita VPK has been produced yet.
+
+
+## 2026-12-13 — Vita ROM path diagnostic
+
+- The latest device logs show that the game is attempting to open the bare relative path `ct.nds`, not `ux0:/data/ct/ct.nds`: `rom: cannot open 'ct.nds': Couldn't open ct.nds: No such file or directory`.
+- This indicates that the Vita launch path is supplying a relative ROM argument (argv[1]); the existing default-ROM data-directory logic is therefore bypassed.
+- Updated `tools/prepare_vita.py` to resolve relative Vita ROM arguments against the writable data directory, while preserving absolute paths. On the Vita build this should resolve `ct.nds` to `ux0:/data/ct/ct.nds`.
+- The game runtime's own `eggoftime.log` is configured to use the Vita data directory `ux0:/data/ct/`. The separate `SDL_Log.txt` appears to come from SDL's platform logging output; its destination is not configured by Egg of Time's `open_log()` and has not yet been changed.
+- This is a source/script change only. A new VPK still needs to be built and tested on the Vita; successful ROM loading is not yet verified.
