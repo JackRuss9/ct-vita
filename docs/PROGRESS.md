@@ -83,3 +83,17 @@ This confirms the expected generated dispatch/header/source-list artifacts and s
 - Updated the ROM loader to try both Vita path spellings: `ux0:data/ct/ct.nds` and `ux0:/data/ct/ct.nds`, logging the alternate attempt and whichever spelling succeeds. This specifically tests the distinction raised by FileZilla's `/ux0:/data/ct` display.
 - Confirmed in SDL3 `src/SDL_log.c` that `SDL_PLATFORM_VITA` writes its default log output to `ux0:/data/SDL_Log.txt`. Egg of Time's own logger also writes `eggoftime.log`. The Vita adaptation now skips forwarding each message to SDL's default logger while retaining the application's `eggoftime.log`.
 - These are code/script changes only; the next clean Vita build must verify both path spellings and confirm that no new `SDL_Log.txt` is created.
+
+
+## 2026-12-14 — Boot-stage instrumentation build and fifth diagnostic dump
+
+- Ran `tools/patch_vita_boot_stage_markers.py --check` from the Egg of Time checkout; all eight expected anchors in `runtime/boot.c` were found exactly once.
+- Applied the helper. It inserted the exported volatile `vita_boot_diag_stage` marker with values 1–8 across the ARM9 boot sequence. The patch adds no logging, syscalls, stack changes, or scheduler changes.
+- Built successfully with `cmake --build build-vita -j$(nproc)` and copied the matching executable to `Downloads/eggoftime.elf`. The ELF is 32-bit ARM EABI5, statically linked, and not stripped.
+- The global marker address is `0x82c63a64`, but the matching dump does not capture that address range. No marker value was recovered, so the boot stage remains unknown.
+- The latest device log again confirms opening and fully reading the 134,217,728-byte ROM and initializing the gamepad. It ends after `VITA_DIAG create slot=0 co=0x8e6dbb38 stack=0x8e6dc050 size=8388608`; no stack-probe or yield-error line appears.
+- New dump: `psp2core-1797193507-0x000514377d-eboot.bin.psp2dmp`. Matching ELF: `Downloads/eggoftime.elf`.
+- Dump reports ARM9 PC `0xe0009684` (`SceLibKernel@1+0x6304`), LR `0xe000dcd7` (`SceLibKernel@1+0xa956`), SP `0x8eedbf00`, stop reason `0x10006 / STACK_OVERFLOW`. The SP is 0x150 below the top of the 8 MiB Minicoro stack and outside the native 4 MiB SDL stack. This does not indicate ordinary exhaustion of the Minicoro stack; the exact kernel cause is unresolved.
+- Read 256 bytes from `mco_coro` at `0x8e6dbb38`. Cross-checked the structure layout against upstream Minicoro at `power-pudu/egg-of-time@fa378d7`; `user_data` is at offset `0x10` and contains `0x8e6d99c0`, expected to be the `RtThread *` supplied by `desc.user_data = t`.
+- The next pending check is to read 256 bytes at `0x8e6d99c0` from the same dump, then map the bytes against the already-inspected local `RtThread` definition. Do not assume the target memory is captured until the parser confirms it.
+- Preserve the existing ROM path/read changes and all prior diagnostics. Do not change Minicoro assembly or stack allocation without further evidence.

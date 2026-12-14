@@ -384,3 +384,96 @@ Consequently, the repeated crash does not establish that the failure occurs insi
 To distinguish these cases, tools/patch_vita_boot_stage_markers.py (commit fe7e7acfcb44ebaca9666d249d0b4e5187a1e18b) inserts a single exported volatile marker vita_boot_diag_stage into runtime/boot.c. Values 1-8 mark entry, achievement reset completion, firmware copy completion, settings/MAC completion, hardware reset completion, boot-log return, immediately before recompiled ARM9 entry, and unexpected return from that entry. It adds no logging, syscalls, stack changes, or scheduler changes.
 
 The next device run should apply this helper only after --check passes, rebuild, and inspect the crash dump's captured value of vita_boot_diag_stage using the matching ELF. This will identify the last completed boot stage without adding calls on the alternate stack. Do not change Minicoro or stack allocation based on the current evidence.
+
+
+### Fifth diagnostic run: boot-stage markers and captured coroutine object (2026-12-14)
+
+The user applied `tools/patch_vita_boot_stage_markers.py` from the Egg of Time checkout after its `--check` reported all eight patch anchors exactly once. The helper inserted the eight markers into `runtime/boot.c`; it adds no logging, syscalls, stack changes, or scheduler changes. The user then rebuilt successfully with:
+
+```sh
+cmake --build build-vita -j$(nproc)
+cp -v build-vita/eggoftime /mnt/c/Users/Mikel/Downloads/eggoftime.elf
+```
+
+The copied executable was confirmed to be a 32-bit ARM EABI5 statically linked ELF. The new global diagnostic variable `vita_boot_diag_stage` was found at ELF address `0x82c63a64`. However, reading four bytes at that address from the new dump failed because that address range is not included in the captured memory segments. The module mapping includes the address, but the dump does not capture that particular BSS/data range. Therefore **no boot-stage value has yet been recovered**; do not infer which boot stage was reached from the global's existence or address.
+
+Latest runtime log:
+
+```text
+layout: top
+rom: argv='(null)' data_dir='ux0:data/ct/' resolved='ux0:data/ct/ct.nds'
+rom: argv='(null)' data_dir='ux0:data/ct/' resolved='ux0:data/ct/ct.nds'
+rom: opened 'ux0:data/ct/ct.nds'; SDL_GetIOSize=134217728
+rom: read complete: 134217728 bytes from 'ux0:data/ct/ct.nds'
+gamepad: PSVita Controller (1 gamepads, 1 joysticks)
+VITA_DIAG create slot=0 co=0x8e6dbb38 stack=0x8e6dc050 size=8388608
+```
+
+No `VITA_DIAG stack-probe` or `VITA_DIAG yield-error` line appeared. This confirms ROM loading and gamepad initialization again, followed by coroutine creation; it does not identify whether execution entered or completed `rt_boot()`.
+
+New dump:
+`psp2core-1797193507-0x000514377d-eboot.bin.psp2dmp`
+
+Matching ELF:
+`/mnt/c/Users/Mikel/Downloads/eggoftime.elf` (copied from the successful build above).
+
+The dump reports:
+- ARM9 thread UID: `0x400101dd`.
+- PC: `SceLibKernel@1+0x6304`, runtime address `0xe0009684`.
+- LR: `SceLibKernel@1+0xa956`, runtime address `0xe000dcd7`.
+- SP: `0x8eedbf00`.
+- Stop reason: `0x10006`, reported as `STACK_OVERFLOW`.
+- Coroutine stack: `[0x8e6dc050, 0x8eedc050)`, 8 MiB.
+- Captured SP is `0x150` (336 bytes) below the coroutine stack's initial upper boundary. This is consistent with a shallow initial coroutine frame, not exhaustion of the 8 MiB stack.
+- Native registered ARM9 stack: `[0x92801000, 0x92c01000)`; captured SP is on the Minicoro alternate stack, outside the registered native stack.
+
+The previous dump's STACK_INFO record for this thread showed peak native stack use 5,124 bytes and current use 0. That record also did not support ordinary exhaustion of the registered 4 MiB SDL stack. The kernel's precise reason for stop code `0x10006` remains unknown.
+
+#### Newly recovered `mco_coro` structure
+
+The user read 256 bytes from the coroutine object at `0x8e6dbb38` using `psp2-core-parse memory`. The read succeeded. The raw bytes begin:
+
+```text
+80bb6d8e02000000b598058100000000c0996d8e30058000000000005d97058150c06d8e0000800050bc6d8e...
+```
+
+The exact structure definition was fetched from upstream `power-pudu/egg-of-time/runtime/third_party/minicoro.h` at pinned revision `fa378d7`. On this 32-bit ARM target, the relevant offsets are:
+- `context`: +0x00
+- `state`: +0x04
+- `func`: +0x08
+- `prev_co`: +0x0c
+- `user_data`: +0x10
+- `coro_size`: +0x14
+- `allocator_data`: +0x18
+- `dealloc_cb`: +0x1c
+- `stack_base`: +0x20
+- `stack_size`: +0x24
+- `storage`: +0x28
+
+This confirms that `mco_coro->user_data` is the pointer `0x8e6d99c0`. It is the expected `RtThread *` because `thread_new()` sets `desc.user_data = t` before `mco_create()`. The `mco_coro` object itself is captured, and its user-data pointer has been identified, but **the pointed-to `RtThread` bytes have not yet been read**. Do not claim that its full structure is captured until that memory range is checked.
+
+Next exact command for the user, from `~/vita-projects/chrono-trigger-vita/psp2_core_parse`:
+
+```sh
+./psp2-core-parse memory "/mnt/c/Users/Mikel/Downloads/psp2core-1797193507-0x000514377d-eboot.bin.psp2dmp" 0x8e6d99c0 256 --json
+```
+
+If that range is captured, use the local `runtime/thread.c` definition of `RtThread` to interpret it and identify the embedded `CPU` address. If it is not captured, retain the pointer discovery as a verified result and choose a different recoverable diagnostic location; do not write into arbitrary coroutine stack memory or alter Minicoro's structure without a reason.
+
+#### Current boot-stage marker meanings
+
+The inserted `volatile uint32_t vita_boot_diag_stage` values in `runtime/boot.c` are:
+1. Entered `rt_boot()`.
+2. `cheevos_reset()` completed.
+3. Firmware header and ARM9 image copies completed.
+4. Firmware settings and MAC writes completed.
+5. Hardware/CPU reset sequence completed.
+6. First boot `rt_log()` returned.
+7. Immediately before calling recompiled `arm9_entry`.
+8. `arm9_entry` returned unexpectedly.
+
+The marker variable is currently not recoverable from this dump because its address is in an uncaptured memory range. The next step is to use the captured `RtThread`/coroutine object (if available) to place an equivalent diagnostic in a captured allocation, or otherwise select a dump-readable memory location. Do not change Minicoro context switching or stack allocation based only on the current evidence.
+
+#### Important retained local changes
+
+The local working tree includes earlier Vita ROM-loader changes in `runtime/boot.c` / related runtime code, including Vita path fallback and chunked 64 KiB reads with size/read diagnostics. These predate the boot-stage marker helper and must be preserved. The helper's marker changes were applied on top of them. The latest build succeeded; no new VPK install/run beyond the reported dump is established by this note.
