@@ -62,3 +62,25 @@ What the first console log (00.01) showed: about 9 fps in the logos, and a crash
   so `%zu` takes no argument and the `%s` after it read a number as an address. The four `%zu` are `%u` now.
 - `rename` over a file that is there fails on the Vita: save states and the resume state would not have been replaced.
   Wrapped (`--wrap=rename`).
+
+## 00.04
+
+00.03 on the console: logos 57 fps, intro movie 31-39, menus 20, map and field 26-34 (one picture in four drawn).
+
+- **The clock**: in the field the game thread polled 1900 times a frame, about 10 us each on the Vita (a system call and
+  64-bit divisions). Paced time now reads the clock when the ticker says so (twice a millisecond), and a masked
+  interrupt is polled as it is unmasked, not at every poll until then. Room: 530 polls a frame -> 6 (PC).
+- **A frame drawn at once** (`frame_draw`): the lines keep their registers and are drawn together at the last one,
+  each screen on its own core, instead of handing over each line (191 a frame). Drawn before the palette, sprites or
+  VRAM change; in the scenes tried that never happens in mid-frame.
+- **Fast mixer** also for the bottom screen under the menus' buttons (menus, title, movie), without the second layer
+  where nothing blends.
+- **Saving**: the .sav was written whole for each of the thirty pieces the game writes, with a resume state for each;
+  now once, a third of a second after the last (two for a save).
+- **Sound**: when little is left to play, notes last longer instead of the output running dry.
+- **Shortcuts**: D-pad Right + Square settings, Left + Circle cheats, Up + R save state, Down + L load state.
+- **Menu**: Show FPS, Resolution (native 960x544 by default), rows by name, what the console lacks left out.
+- **Cheats**: Gold multiplier (battle rewards +0x508) and One hit kills (enemies' HP, battle slots 3 to 10, kept at 1).
+- `profile` times one frame in fifteen: timing them all cost milliseconds.
+- Checked against the reference renderer: 5.7 million lines (boot, movie, title, menus, world map, forest, a battle),
+  no difference. Cheats tried in a battle on the PC.

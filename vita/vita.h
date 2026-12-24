@@ -32,6 +32,7 @@ typedef struct VitaOptions {
     int check;      /* every line drawn twice, by the reference renderer too, and compared (very slow) */
     int fast_halt;  /* emulated time runs ahead while the game waits, up to the VBlank */
     int fast_mix;   /* the usual lines' pixels eight at a time (mix_fast.h) */
+    int frame_draw; /* a frame's lines drawn together at its end, each screen on its core (video_flush) */
     int game_rate;  /* emulated time while the game's code runs, percent of real time */
     int log_fps;    /* seconds between performance lines in the log; 0 none */
     int profile;    /* the renderer's parts timed as well */
