@@ -9,7 +9,7 @@ include("${VITASDK}/share/vita.cmake" REQUIRED)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_EXTENSIONS ON)
 
-set(CT_VERSION 00.02)
+set(CT_VERSION 00.03)
 set(EGG_DIR "" CACHE PATH "Egg of Time, patched")
 set(EGG_GEN "" CACHE PATH "Generated game code (gen/)")
 find_package(SDL3 CONFIG REQUIRED)
@@ -32,7 +32,7 @@ list(FILTER DEEP INCLUDE REGEX "/(mobiclip_itcm_00|ov008_whole_00)\\.c$")
 set_source_files_properties(${DEEP} PROPERTIES COMPILE_OPTIONS "-O1;-w")
 set_source_files_properties(${RUNTIME} vita.c discord_stub.c PROPERTIES COMPILE_OPTIONS "-O2;-Wall;-Wno-unused-function")
 set_source_files_properties("${EGG_DIR}/runtime/video.c" PROPERTIES COMPILE_OPTIONS "-O3;-Wall;-Wno-unused-function")
-target_link_options(ct PRIVATE -Wl,-q -Wl,-z,nocopyreloc)
+target_link_options(ct PRIVATE -Wl,-q -Wl,-z,nocopyreloc -Wl,--wrap=rename)
 target_link_libraries(ct PRIVATE SDL3::SDL3-static m
   SceAppMgr_stub ScePower_stub SceKernelThreadMgr_stub SceSysmem_stub SceIofilemgr_stub SceProcessmgr_stub)
 

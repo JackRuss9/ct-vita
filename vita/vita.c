@@ -204,6 +204,16 @@ void *vita_read_file(const char *path, size_t *size) {
     return data;
 }
 
+/* The kernel does not rename over a file that is there; the runtime writes its files as .tmp and renames them (--wrap). */
+int __real_rename(const char *from, const char *to);
+int __wrap_rename(const char *from, const char *to) {
+    SceIoStat st;
+    int r = __real_rename(from, to);
+    if (r >= 0 || sceIoGetstat(from, &st) < 0 || sceIoGetstat(to, &st) < 0 || SCE_S_ISDIR(st.st_mode)) return r;
+    sceIoRemove(to);
+    return __real_rename(from, to);
+}
+
 /* ---- log: kept in memory and written once a second (vita_log_flush), as each write to the card takes milliseconds ---- */
 
 static SceUID log_file = -1, log_lock = -1;

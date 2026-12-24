@@ -55,3 +55,10 @@ What the first console log (00.01) showed: about 9 fps in the logos, and a crash
 - **Log**: `frame:` gives where each frame's time goes (draw, end, wait, game). In 00.01 about 50 of the 110 ms were in
   none of the renderer's timers.
 - `game_rate` in `vita.ini`: how fast the console's clock runs while the game's code does (50 % of real time).
+
+## 00.03
+
+- **Crash of 00.02** (as the game first read its save, before the logos): newlib here is built without the C99 formats,
+  so `%zu` takes no argument and the `%s` after it read a number as an address. The four `%zu` are `%u` now.
+- `rename` over a file that is there fails on the Vita: save states and the resume state would not have been replaced.
+  Wrapped (`--wrap=rename`).

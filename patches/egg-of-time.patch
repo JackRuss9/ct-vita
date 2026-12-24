@@ -31,6 +31,19 @@ index 46a951c..3bfbe25 100644
      snprintf(rt_rom.path, sizeof rt_rom.path, "%s", path);
      size_t n = strlen(path);
      const char *dot = strrchr(path, '.');
+diff --git a/runtime/card.c b/runtime/card.c
+index 365db42..2751b51 100644
+--- a/runtime/card.c
++++ b/runtime/card.c
+@@ -85,7 +85,7 @@ static void backup_open(uint32_t size) {
+     if (f) {
+         size_t got = fread(backup, 1, size, f);
+         fclose(f);
+-        rt_log("card: loaded %zu bytes of save data from %s", got, rt_rom.save_path);
++        rt_log("card: loaded %u bytes of save data from %s", (unsigned)got, rt_rom.save_path);
+         resume_id_of(backup, got, disk_id, sizeof disk_id);
+     }
+ }
 diff --git a/runtime/display.c b/runtime/display.c
 index 9372515..62a46b5 100644
 --- a/runtime/display.c
@@ -481,6 +494,19 @@ index 0000000..019f9ab
 +    if (slow_from >= 0) mix_slow(ctx, worker, chunk, slow_from, x1);
 +    if (render_profile) mix_fast_px += fast, mix_slow_px += (uint32_t)(x1 - x0) - fast; /* several threads add: about right */
 +}
+diff --git a/runtime/resume_files.c b/runtime/resume_files.c
+index e6ce201..ffd4650 100644
+--- a/runtime/resume_files.c
++++ b/runtime/resume_files.c
+@@ -9,7 +9,7 @@
+ void resume_id_of(const unsigned char *data, size_t size, char *out, size_t n) {
+     Uint64 h = 0xcbf29ce484222325ull;
+     for (size_t i = 0; i < size; i++) h = (h ^ data[i]) * 0x100000001b3ull;
+-    snprintf(out, n, "%zu %016llx", size, (unsigned long long)h);
++    snprintf(out, n, "%u %016llx", (unsigned)size, (unsigned long long)h);
+ }
+ 
+ /* The .sav's id as written in a .sav-id file. */
 diff --git a/runtime/rt.h b/runtime/rt.h
 index 5ab0dec..e5e5883 100644
 --- a/runtime/rt.h
@@ -757,6 +783,32 @@ index dccf474..8bc3cab 100644
  }
  
  void rt_intr_wait(CPU *cpu, int discard, uint32_t mask) {
+diff --git a/runtime/steam_music.c b/runtime/steam_music.c
+index 1991eee..3cdacde 100644
+--- a/runtime/steam_music.c
++++ b/runtime/steam_music.c
+@@ -264,7 +264,7 @@ void steam_music_release(SteamTrack *t) {
+ static int check_one(const char *kind, const char *seq, SteamTrack *t, double ms) {
+     size_t header = t->pcm ? 0 : (size_t)t->data[6] << 8 | t->data[7];
+     int ok = t->pcm || (header + 2 <= t->len && t->data[header] == 0xFF && t->data[header + 1] == 0xFF);
+-    printf("steam %s: %s %zu bytes, %s, loop %lld-%lld, %.1f ms%s", kind, seq, t->len, t->pcm ? "pcm" : "hca",
++    printf("steam %s: %s %u bytes, %s, loop %lld-%lld, %.1f ms%s", kind, seq, (unsigned)t->len, t->pcm ? "pcm" : "hca",
+            (long long)t->loop_start, (long long)t->loop_end, ms, ok ? "" : " NO SYNC");
+     if (t->gain > 0) printf(", levelled %+.1f dB", 20.0 * log10(t->gain));
+     if (t->loop_end >= 0) { /* the loop: a seek back to its start lands in its block */
+diff --git a/runtime/steam_text.c b/runtime/steam_text.c
+index 331e736..a79a168 100644
+--- a/runtime/steam_text.c
++++ b/runtime/steam_text.c
+@@ -994,7 +994,7 @@ void st_check(void) {
+         size_t len = 0;
+         uint8_t *out = bytes && lens ? msg_build(&m, bytes, lens, &len) : NULL;
+         if (out && len == f->size && !memcmp(out, rt_rom.data + f->offset, len)) same++;
+-        else printf("msgcheck: %s: rebuilt differs (%zu bytes, %u in the ROM)\n", f->path, len, f->size);
++        else printf("msgcheck: %s: rebuilt differs (%u bytes, %u in the ROM)\n", f->path, (unsigned)len, f->size);
+         for (int k = 0; bytes && lens && k < total; k++) { /* each slot as codes, and back */
+             uint8_t again[4096];
+             size_t at = 0, o = 0;
 diff --git a/runtime/strips.c b/runtime/strips.c
 index d8f1be1..65dae94 100644
 --- a/runtime/strips.c
