@@ -1,0 +1,42 @@
+# Chrono Trigger DS for PS Vita: Egg of Time's runtime (patched, EGG_DIR), the game code recompiled from the player's
+# ROM (EGG_GEN, tools/recomp/recomp.py) and SDL3, in one program.
+cmake_minimum_required(VERSION 3.25)
+if(NOT DEFINED CMAKE_TOOLCHAIN_FILE)
+  set(CMAKE_TOOLCHAIN_FILE "$ENV{VITASDK}/share/vita.toolchain.cmake" CACHE PATH "toolchain")
+endif()
+project(ct_vita C)
+include("${VITASDK}/share/vita.cmake" REQUIRED)
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_EXTENSIONS ON)
+
+set(CT_VERSION 00.01)
+set(EGG_DIR "" CACHE PATH "Egg of Time, patched")
+set(EGG_GEN "" CACHE PATH "Generated game code (gen/)")
+find_package(SDL3 CONFIG REQUIRED)
+
+file(GLOB RUNTIME CONFIGURE_DEPENDS "${EGG_DIR}/runtime/*.c")
+# Desktop and phone parts: building the game library, Discord, media players, online achievements.
+list(FILTER RUNTIME EXCLUDE REGEX "/(discord_presence|elf_load|rom_extract|recomp_project|recomp_translate|recomp_gen|movie|music|sound_mod|cheevos)\\.c$")
+include("${EGG_GEN}/sources.cmake" OPTIONAL)
+file(GLOB GAME CONFIGURE_DEPENDS "${EGG_GEN}/*.c")
+
+add_executable(ct ${RUNTIME} ${GAME} vita.c discord_stub.c)
+target_include_directories(ct PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" stubs "${EGG_DIR}/runtime" "${EGG_GEN}")
+target_compile_definitions(ct PRIVATE EGG_SINGLE_SCREEN=1 EGG_VERSION="vita-${CT_VERSION}" CT_VERSION="${CT_VERSION}")
+target_compile_options(ct PRIVATE -mcpu=cortex-a9 -mfpu=neon -fwrapv -fno-strict-aliasing -fno-optimize-sibling-calls)
+set_source_files_properties(${GAME} PROPERTIES COMPILE_OPTIONS "-O2;-w")
+set_source_files_properties(${RUNTIME} vita.c discord_stub.c PROPERTIES COMPILE_OPTIONS "-O2;-Wall;-Wno-unused-function")
+target_link_options(ct PRIVATE -Wl,-q -Wl,-z,nocopyreloc)
+target_link_libraries(ct PRIVATE SDL3::SDL3-static m
+  SceAppMgr_stub ScePower_stub SceKernelThreadMgr_stub SceSysmem_stub SceIofilemgr_stub SceProcessmgr_stub)
+
+set(VITA_MKSFOEX_FLAGS "${VITA_MKSFOEX_FLAGS} -d ATTRIBUTE2=12")
+vita_create_self(eboot.bin ct UNSAFE)
+set(files)
+foreach(f icon0.png livearea/contents/bg.png livearea/contents/startup.png livearea/contents/template.xml)
+  if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/sce_sys/${f}")
+    list(APPEND files FILE "${CMAKE_CURRENT_SOURCE_DIR}/sce_sys/${f}" "sce_sys/${f}")
+  endif()
+endforeach()
+vita_create_vpk(ct.vpk CTTR00001 eboot.bin VERSION ${CT_VERSION} NAME "Chrono Trigger"
+  ${files} FILE "${EGG_DIR}/LICENSE.md" egg-of-time-LICENSE.md)

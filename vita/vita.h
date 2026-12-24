@@ -1,0 +1,37 @@
+/* PS Vita layer of the port (vita.c). */
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+
+#define VITA_DATA_DIR "ux0:data/ct/"
+
+/* Cores: the game on 0, the renderer's side thread on 1, the display and the strip helper on 2 (3 with CapUnlocker). */
+void vita_start(void);                         /* clocks; first thing in main */
+void vita_thread_setup(const char *what);      /* the calling thread's core and priority, by what it does */
+int *vita_worker(void);                        /* the calling thread's renderer number (strips.c) */
+int vita_strip_threads(void);                  /* threads the renderer may use, the game's included */
+void vita_sleep_ns(uint64_t ns);
+
+int vita_find_rom(char *out, size_t n);        /* the .nds in the data folder; 0 if none */
+void *vita_read_file(const char *path, size_t *size);
+
+/* The kernel refuses system calls made with the stack pointer outside the calling thread's own stack (it ends the
+ * program as a stack overflow), so the game threads' coroutines live inside the stack of the thread that runs them. */
+#define VITA_GAME_STACK (12u << 20)
+void vita_stacks_init(void);                   /* from the game thread */
+void *vita_stack_alloc(size_t size, void *unused);
+void vita_stack_free(void *p, size_t size, void *unused);
+size_t vita_stack_size(void);                  /* what the next coroutine may ask for */
+
+void vita_log_open(const char *path);
+void vita_log(const char *line);
+void vita_log_flush(void);
+
+/* Settings of the port (vita.ini in the data folder, written with the defaults on the first start). */
+typedef struct VitaOptions {
+    int log_fps;    /* seconds between performance lines in the log; 0 none */
+    int profile;    /* the renderer's parts timed as well */
+    int fast_halt;  /* emulated time runs ahead while the game waits, up to the VBlank */
+    int threads;    /* renderer threads, 1-4 */
+} VitaOptions;
+extern VitaOptions vita_opt;

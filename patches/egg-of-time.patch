@@ -1,0 +1,672 @@
+diff --git a/runtime/boot.c b/runtime/boot.c
+index 46a951c..3bfbe25 100644
+--- a/runtime/boot.c
++++ b/runtime/boot.c
+@@ -6,6 +6,9 @@
+ #include "dispatch.h"
+ #include "display.h"
+ #include "rt.h"
++#ifdef __vita__
++#include "vita.h"
++#endif
+ #include "video.h"
+ #include "widescreen.h"
+ 
+@@ -19,6 +22,10 @@ static uint32_t rom32(uint32_t off) {
+ 
+ /* Through SDL's IO: on Android the file picker gives a content:// URI, which fopen cannot open. */
+ int rt_load_rom(const char *path) {
++#ifdef __vita__
++    rt_rom.data = vita_read_file(path, &rt_rom.size);
++    if (!rt_rom.data || rt_rom.size < 0x200) return 0;
++#else
+     SDL_IOStream *f = SDL_IOFromFile(path, "rb");
+     if (!f) return 0;
+     Sint64 size = SDL_GetIOSize(f);
+@@ -28,6 +35,7 @@ int rt_load_rom(const char *path) {
+     size_t got = rt_rom.data ? SDL_ReadIO(f, rt_rom.data, (size_t)size) : 0;
+     SDL_CloseIO(f);
+     if (got != (size_t)size) return 0;
++#endif
+     snprintf(rt_rom.path, sizeof rt_rom.path, "%s", path);
+     size_t n = strlen(path);
+     const char *dot = strrchr(path, '.');
+diff --git a/runtime/display.c b/runtime/display.c
+index 9372515..62a46b5 100644
+--- a/runtime/display.c
++++ b/runtime/display.c
+@@ -184,7 +184,7 @@ static Setting settings[SET_COUNT] = {
+     [SET_VSYNC] = {"vsync", "V-Sync", 2, 1, onoff_names, onoff_labels},
+     /* Frames the game runs without drawing them (video.c): Auto when it falls behind the clock (phones: the game at
+      * full speed, fewer pictures), else 1 to 3 of every 2 to 4. */
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(__vita__)
+     [SET_FRAMESKIP] = {"frameskip", "Frame skip", 5, 1, frameskip_names, frameskip_labels},
+ #else
+     [SET_FRAMESKIP] = {"frameskip", "Frame skip", 5, 0, frameskip_names, frameskip_labels},
+diff --git a/runtime/game_build.c b/runtime/game_build.c
+index dc6bf69..87dafbd 100644
+--- a/runtime/game_build.c
++++ b/runtime/game_build.c
+@@ -51,6 +51,9 @@
+ #include "ui_panel.h"
+ #include "ui_text.h"
+ #include "video.h"
++#ifdef __vita__
++#include "vita.h"
++#endif
+ 
+ #define DEFAULT_ROM "rom/CT.nds"
+ /* The versions of the game the recompiler has a config for (config/, config/regions): their unmodified dumps. */
+@@ -381,12 +384,21 @@ static int pick_rom(void) {
+ static int load_rom(const char *rom_arg, int release) {
+     char rom[1024];
+     data_path(rom, sizeof rom, DEFAULT_ROM);
++#ifdef __vita__
++    (void)rom_arg;
++    if (!vita_find_rom(rom, sizeof rom)) snprintf(rom, sizeof rom, VITA_DATA_DIR "ct.nds");
++#else
+     if (rom_arg) snprintf(rom, sizeof rom, "%s", rom_arg);
++#endif
+     int ok = rt_load_rom(rom) || (!rom_arg && rt_load_rom(DEFAULT_ROM));
+     if (!release) {
+         if (!ok) {
+             char msg[1200];
++#ifdef __vita__
++            snprintf(msg, sizeof msg, "Cannot load the game.\nCopy your Chrono Trigger DS ROM (.nds, Europe) to ux0:data/ct/");
++#else
+             snprintf(msg, sizeof msg, "Cannot load the ROM '%s'.\nUsage: \"Egg of Time\" [path/to/rom.nds]", rom);
++#endif
+             fprintf(stderr, "%s\n", msg);
+             SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Egg of Time", msg, NULL);
+         }
+diff --git a/runtime/main.c b/runtime/main.c
+index d33d22b..0a880f4 100644
+--- a/runtime/main.c
++++ b/runtime/main.c
+@@ -38,7 +38,15 @@
+ #include "video.h"
+ #include "vpad.h"
+ #include "second_display.h"
++#ifdef __vita__
++#include "vita.h"
++#endif
+ 
++#ifdef __vita__
++#define GAME_STACK VITA_GAME_STACK
++#else
++#define GAME_STACK (64 << 20)
++#endif
+ static SDL_AtomicInt game_finished;
+ 
+ void rt_log(const char *fmt, ...) {
+@@ -102,6 +110,11 @@ static void find_dirs(void) {
+     }
+     SDL_free(text);
+ }
++#elif defined(__vita__)
++static void find_dirs(void) {
++    snprintf(install_dir, sizeof install_dir, "%s", VITA_DATA_DIR);
++    snprintf(data_dir, sizeof data_dir, "%s", VITA_DATA_DIR);
++}
+ #else
+ static void find_dirs(void) {
+     const char *base = SDL_GetBasePath();
+@@ -145,19 +158,33 @@ static void *default_log_userdata;
+ 
+ static void SDLCALL log_output(void *userdata, int category, SDL_LogPriority priority, const char *message) {
+     (void)userdata;
++#ifdef __vita__
++    (void)category;
++#else
+     default_log_output(default_log_userdata, category, priority, message);
++#endif
+     static const char *const prefix[SDL_LOG_PRIORITY_COUNT] = {
+         [SDL_LOG_PRIORITY_TRACE] = "TRACE: ", [SDL_LOG_PRIORITY_VERBOSE] = "VERBOSE: ", [SDL_LOG_PRIORITY_DEBUG] = "DEBUG: ",
+         [SDL_LOG_PRIORITY_WARN] = "WARN: ", [SDL_LOG_PRIORITY_ERROR] = "ERROR: ", [SDL_LOG_PRIORITY_CRITICAL] = "CRITICAL: ",
+     };
+     char line[4096];
+     snprintf(line, sizeof line, "%s%s\n", priority > 0 && priority < SDL_LOG_PRIORITY_COUNT && prefix[priority] ? prefix[priority] : "", message);
++#ifdef __vita__
++    vita_log(line);
++    return;
++#endif
+     fputs(line, log_file); /* one call per line: stdio locks the stream, so threads' lines do not interleave */
+     fflush(log_file);
+ }
+ 
+ static void open_log(void) {
+     char path[1100];
++#ifdef __vita__
++    (void)path, (void)log_file;
++    vita_log_open(VITA_DATA_DIR "ct.log");
++    SDL_SetLogOutputFunction(log_output, NULL);
++    return;
++#endif
+     snprintf(path, sizeof path, "%seggoftime.log", rt_data_dir());
+     log_file = fopen(path, "w");
+     if (log_file) {
+@@ -214,6 +241,9 @@ _Noreturn void rt_fatal(CPU *cpu, const char *fmt, ...) {
+         f = fopen(path, "wb");
+         if (f) { fwrite(rt_itcm, 1, RT_ITCM_SIZE, f); fclose(f); }
+     }
++#ifdef __vita__
++    vita_log_flush();
++#endif
+     fflush(stderr);
+     exit(1);
+ }
+@@ -261,6 +291,10 @@ static void keep_on_fast_cores(void) {
+ 
+ static int SDLCALL game_thread(void *arg) {
+     (void)arg;
++#ifdef __vita__
++    vita_thread_setup("game");
++    vita_stacks_init();
++#endif
+     keep_on_fast_cores();
+     rt_threads_run(rt_boot);
+     SDL_SetAtomicInt(&game_finished, 1);
+@@ -478,6 +512,12 @@ static SDL_Gamepad *first_gamepad(void) {
+ 
+ int main(int argc, char **argv) {
+     open_log();
++    rt_paced = getenv("EGG_PACED") != NULL;
++#ifdef __vita__
++    rt_log("ct-vita " EGG_VERSION);
++    vita_start();
++    rt_paced = vita_opt.fast_halt;
++#endif
+ #ifdef __ANDROID__
+     /* Landscape, either way up (the manifest's sensorLandscape): SDL otherwise lets a resizable window turn to
+      * portrait. Portrait comes as a layout of its own (later). */
+@@ -485,6 +525,9 @@ int main(int argc, char **argv) {
+ #endif
+     /* Wayland and X11 match the window to eggoftime.desktop by this name, for its icon in the taskbar. */
+     SDL_SetHint(SDL_HINT_APP_ID, "eggoftime");
++#ifdef __vita__
++    SDL_SetHint(SDL_HINT_VITA_ENABLE_BACK_TOUCH, "0"); /* held there, the fingers would tap the screen */
++#endif
+     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMEPAD)) {
+         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "SDL_Init: %s", SDL_GetError());
+         return 1;
+@@ -503,7 +546,9 @@ int main(int argc, char **argv) {
+     cheevos_init(); /* RetroAchievements: logs in with the saved login */
+     la_init(ra_active); /* Egg of Time's own achievements, while RetroAchievements is logged out */
+     if (display_setting_get(SET_MODS)) gfxmod_load(); /* graphics mods: into the ROM in memory, and HD art */
++#ifndef __vita__ /* drawn as HD art, which makes every line cost twice */
+     button_art_load(); /* the game's button icons as the gamepad's (after the mods: their tiles as they left them) */
++#endif
+     st_init(); /* the Steam translation, when chosen: the game's text files rebuilt in the ROM in memory */
+     spu_open_output();
+     /* A resume state: ask the player first (not when a test loads its own state) */
+@@ -514,7 +559,7 @@ int main(int argc, char **argv) {
+     SDL_PropertiesID props = SDL_CreateProperties();
+     SDL_SetPointerProperty(props, SDL_PROP_THREAD_CREATE_ENTRY_FUNCTION_POINTER, (void *)game_thread);
+     SDL_SetStringProperty(props, SDL_PROP_THREAD_CREATE_NAME_STRING, "arm9");
+-    SDL_SetNumberProperty(props, SDL_PROP_THREAD_CREATE_STACKSIZE_NUMBER, 64 << 20);
++    SDL_SetNumberProperty(props, SDL_PROP_THREAD_CREATE_STACKSIZE_NUMBER, GAME_STACK);
+     SDL_Thread *t = SDL_CreateThreadWithProperties(props);
+     SDL_DestroyProperties(props);
+     if (!t) {
+@@ -554,7 +599,7 @@ int main(int argc, char **argv) {
+     Beat frame_beat = {0}, present_beat = {0};
+     uint64_t present_period = SDL_NS_PER_SECOND / 60, presented_t = 0;
+     /* EGG_LOG_FPS=1: log window frames and game frames (VBlanks) per second. */
+-    int log_fps = getenv("EGG_LOG_FPS") != NULL, presented = 0;
++    int log_fps = getenv("EGG_LOG_FPS") ? 1 : 0, presented = 0;
+     Uint64 fps_at = SDL_GetTicks() + 1000, game_frames = rt_frame_count, drawn_from = 0; /* drawn: frames not skipped */
+     /* Holding Exit game's key or button for EXIT_HOLD_MS quits. The message waits, as that button can also be pressed
+      * (the gamepad's SELECT). */
+@@ -966,13 +1011,19 @@ int main(int argc, char **argv) {
+         display_frame(screens, party_on ? party_px : NULL, still_on ? still_px : NULL, ui_on ? ui_px : NULL, main_w, main_h, new_frame, lag_x, lag_y,
+                       &still_at, hd.on && !sysmenu_is_open() ? &hd : NULL);
+         presented++;
++#ifdef __vita__
++        log_fps = vita_opt.log_fps;
++        static Uint64 flush_at;
++        if (SDL_GetTicks() >= flush_at) flush_at = SDL_GetTicks() + 1000, vita_log_flush();
++#endif
+         if (log_fps && SDL_GetTicks() >= fps_at) {
++            if (getenv("EGG_STACK_LOG")) rt_threads_stack_log();
+             rt_log("fps: window %d, drawn %llu, game %llu, draw threads %d", presented, (unsigned long long)(shown_serial - drawn_from),
+                    (unsigned long long)(rt_frame_count - game_frames), 1 + strips_level());
+             drawn_from = shown_serial;
+             presented = 0;
+             game_frames = rt_frame_count;
+-            fps_at += 1000;
++            fps_at += 1000 * (Uint64)log_fps;
+         }
+         /* Framerate: pace the window's frames (the game runs on its own clock). */
+         uint64_t frame_ns = display_frame_ns();
+diff --git a/runtime/rt.h b/runtime/rt.h
+index 5ab0dec..e5e5883 100644
+--- a/runtime/rt.h
++++ b/runtime/rt.h
+@@ -57,6 +57,7 @@ enum {
+ enum { DMA_START_IMMEDIATE, DMA_START_VBLANK, DMA_START_HBLANK, DMA_START_DISPLAY, DMA_START_MAINMEM,
+        DMA_START_CARD, DMA_START_GBA, DMA_START_GXFIFO };
+ void sched_init(void);
++extern int rt_paced; /* a frame at a time as fast as the host can, one wait at its VBlank (sched.c) */
+ uint64_t sched_now(void); /* emulated cycles since boot */
+ int sched_video_lag(void); /* lines the host clock is ahead of video (game thread): the frames run behind */
+ void rt_set_speed(int speed); /* fast forward: emulated time runs this many times the host's (any thread) */
+@@ -117,6 +118,7 @@ extern volatile int rt_touch_down, rt_touch_x, rt_touch_y; /* bottom-screen pixe
+ /* ---- thread.c: game threads as coroutines ---- */
+ extern CPU *rt_cur_cpu; /* CPU state of the running game thread */
+ void rt_threads_run(void (*boot)(CPU *cpu)); /* runs the game; returns only when it stops */
++void rt_threads_stack_log(void);
+ void rt_threads_log(void);                     /* racy snapshot of every thread's return stack */
+ /* Calls a game function from runtime C code with arguments in r0-r2; returns r0. */
+ uint32_t rt_call_game(CPU *cpu, uint32_t addr, uint32_t a0, uint32_t a1, uint32_t a2);
+diff --git a/runtime/rt_dispatch.c b/runtime/rt_dispatch.c
+index 266a8d1..2d8b934 100644
+--- a/runtime/rt_dispatch.c
++++ b/runtime/rt_dispatch.c
+@@ -21,7 +21,12 @@ static void *runtime_symbol(const char *name) {
+ #endif
+ 
+ int rt_game_load(const char *path, const char **error) {
+-#ifdef __ANDROID__
++#ifdef __vita__ /* linked in */
++    extern const RtGame egg_game;
++    (void)path;
++    const RtGame *g = &egg_game;
++#define UNLOAD(lib) (void)0
++#elif defined(__ANDROID__)
+     static char why[512];
+     ElfLib *lib = elf_load(path, runtime_symbol, why, sizeof why);
+     if (!lib) {
+diff --git a/runtime/sched.c b/runtime/sched.c
+index dccf474..9bdabe7 100644
+--- a/runtime/sched.c
++++ b/runtime/sched.c
+@@ -20,6 +20,9 @@
+ #include "steam_text.h"
+ #include "strips.h"
+ #include "video.h"
++#ifdef __vita__
++#include "vita.h"
++#endif
+ 
+ uint64_t rt_frame_count;
+ 
+@@ -38,7 +41,49 @@ static int line_phase = LINE_HBLANK;
+ static uint64_t halt_ns; /* the game thread's sleep waiting for an interrupt this frame (strips_frame) */
+ static int time_dropped; /* host time dropped this frame (sched_now): the host too slow (strips_frame) */
+ 
++/* Paced time (rt_paced; the Vita): each frame runs as fast as the host can and waits for the clock once, at its
++ * VBlank. Emulated time goes on at PACED_RATE of the host's while the game's code runs, stands still while a line is
++ * drawn (paced_hold), and goes straight to the next event while the game waits (rt_halt). So a slow host never makes
++ * the game miss the VBlank it was working for, and a frame has no more waits than one: the usual way sleeps up to
++ * each line's start, 15 thousand times a second. */
++int rt_paced;
++#define PACED_RATE 0.5
++#define FRAME_NS ((Uint64)(RT_FRAME_LINES * RT_LINE_CYCLES * 1e9 / RT_CLOCK_HZ))
++static Uint64 paced_next;  /* when the next VBlank is due */
++static int64_t paced_late; /* how late the last one was (0: it waited) */
++
++static void paced_hold(Uint64 since) { base_ns += SDL_GetTicksNS() - since; } /* none of it was emulated time */
++
++/* At a VBlank, its frame drawn: waits until it is due. A host too slow for it is waited for, up to two frames. */
++static void paced_wait(void) {
++    Uint64 t = SDL_GetTicksNS(), frame = FRAME_NS / (Uint64)speed;
++    if (!paced_next || t > paced_next + 2 * frame) {
++        time_dropped = paced_next != 0;
++        paced_next = t;
++    }
++    paced_late = (int64_t)(t - paced_next);
++    if (t < paced_next) {
++#ifdef __vita__
++        vita_sleep_ns(paced_next - t);
++#else
++        SDL_DelayPrecise(paced_next - t);
++#endif
++        halt_ns += SDL_GetTicksNS() - t;
++        paced_late = 0;
++    }
++    paced_next += frame;
++}
++
+ uint64_t sched_now(void) {
++    if (rt_paced) {
++        Uint64 t = SDL_GetTicksNS();
++        uint64_t now = base_cycles + (t > base_ns ? (uint64_t)((double)(t - base_ns) * (RT_CLOCK_HZ / 1e9 * PACED_RATE)) : 0);
++        uint64_t end = (line_done + VIDEO_MAX_LAG) * RT_LINE_CYCLES;
++        if (now > end) now = end, base_ns = t, base_cycles = now;
++        int want = SDL_GetAtomicInt(&speed_wanted);
++        if (want > 0) speed = want;
++        return now;
++    }
+     Uint64 t = strips_ticks_ns(); /* the clock is a system call on some phones (strips.h) */
+     uint64_t now = base_cycles + (uint64_t)((double)(t - base_ns) * (RT_CLOCK_HZ / 1e9) * speed);
+     /* Host stall: time more than VIDEO_MAX_LAG lines ahead of video is dropped, the game held up with it. Lines
+@@ -60,6 +105,7 @@ uint64_t sched_now(void) {
+ void rt_set_speed(int s) { SDL_SetAtomicInt(&speed_wanted, s); }
+ 
+ int sched_video_lag(void) {
++    if (rt_paced) return (int)SDL_min(paced_late * RT_FRAME_LINES / (int64_t)FRAME_NS, (int64_t)VIDEO_MAX_LAG);
+     uint64_t line = sched_now() / RT_LINE_CYCLES;
+     return line > line_done ? (int)SDL_min(line - line_done, (uint64_t)VIDEO_MAX_LAG) : 0;
+ }
+@@ -85,6 +131,8 @@ static int irq_wanted(void) { return (io_get32(0x210) & irq_flags) != 0; }
+ 
+ /* ---- video timing ---- */
+ 
++static int game_waiting; /* the game thread is in rt_halt */
++
+ static uint16_t lyc(void) {
+     uint16_t ds = io_get16(0x004);
+     return (uint16_t)((ds >> 8) | ((ds & 0x80) << 1));
+@@ -92,8 +140,27 @@ static uint16_t lyc(void) {
+ 
+ /* Video time is the line whose events were raised last; it trails the host clock while drawing waits for
+  * an interrupt handler (sched_update). Register reads catch up first. */
++static uint64_t next_event_delay(void);
++
++/* Paced time goes straight to the next event, for a game that waits (rt_halt, or a loop that looks again and again). */
++static void paced_skip(void) {
++    int was = game_waiting;
++    uint64_t cycles = next_event_delay(), now = sched_now();
++    base_ns = SDL_GetTicksNS();
++    base_cycles = now + SDL_max(cycles, 1);
++    game_waiting = 1;
++    sched_update();
++    game_waiting = was;
++}
++
+ uint16_t video_vcount(void) {
+     sched_update();
++    if (rt_paced) { /* read over and over on one line: waiting for another */
++        static uint64_t line;
++        static int phase, reads;
++        if (line != line_done || phase != line_phase) line = line_done, phase = line_phase, reads = 0;
++        else if (++reads >= 8 && !irq_wanted()) paced_skip();
++    }
+     return (uint16_t)(line_done % RT_FRAME_LINES);
+ }
+ 
+@@ -119,7 +186,9 @@ static void video_line_start(uint64_t abs_line) {
+     uint16_t ds = io_get16(0x004);
+     if (line == 192) {
+         rt_frame_count++;
++        Uint64 t0 = rt_paced ? SDL_GetTicksNS() : 0;
+         video_end_frame();
++        if (rt_paced) paced_wait(), paced_hold(t0);
+         cheevos_frame();
+         sp_frame();
+         dp_frame();
+@@ -287,7 +356,6 @@ void dma_trigger(int start_mode) {
+  * gate's OBJ window square, a BG missing (fast forward beside the gate after Lucca arrives). Held lines catch up
+  * once it waits, so game speed does not change. */
+ #define FRAME_HOLD_MAX 128u /* lines */
+-static int game_waiting; /* the game thread is in rt_halt */
+ 
+ /* Fast forward: the game waits for VBlank discarding any already raised (OS_WaitVBlankIntr), so a frame whose
+  * work is not done by line 192 loses the VBlank and a whole frame of game time. At 2x a frame has half the host
+@@ -302,7 +370,7 @@ static Uint64 frame_start_ns; /* host time the current frame's line 0 started */
+ 
+ static int ff_hold(uint64_t *now) {
+     uint64_t at = (line_done + 1) * RT_LINE_CYCLES; /* the start of the next line */
+-    if (speed < 2 || game_waiting || line_phase != LINE_HBLANK || (line_done + 1) % RT_FRAME_LINES != 192 || *now < at) {
++    if (rt_paced || speed < 2 || game_waiting || line_phase != LINE_HBLANK || (line_done + 1) % RT_FRAME_LINES != 192 || *now < at) {
+         return 0;
+     }
+     Uint64 t = strips_ticks_ns();
+@@ -340,7 +408,13 @@ void sched_update(void) {
+         }
+         if (line_phase == LINE_STARTED) {
+             uint32_t l = (uint32_t)(line_done % RT_FRAME_LINES);
+-            if (l < 192) video_render_line((int)l);
++            if (l < 192 && rt_paced) {
++                Uint64 t0 = SDL_GetTicksNS();
++                video_render_line((int)l);
++                paced_hold(t0);
++            } else if (l < 192) {
++                video_render_line((int)l);
++            }
+             line_phase = LINE_DRAWN;
+         } else if (line_done >= line) {
+             break;
+@@ -401,8 +475,15 @@ int rt_stop_game(uint32_t timeout_ms) {
+ /* Requests a poll every 0.5 ms so long-running game code still sees interrupts and video timing. */
+ static int SDLCALL poll_ticker(void *arg) {
+     (void)arg;
++#ifdef __vita__
++    vita_thread_setup("ticker");
++#endif
+     for (;;) {
++#ifdef __vita__
++        vita_sleep_ns(500000);
++#else
+         SDL_DelayPrecise(500000);
++#endif
+         rt_poll_pending = 1;
+     }
+     return 0;
+@@ -425,10 +506,27 @@ void sched_init(void) {
+     }
+ }
+ 
++static int halted; /* rt_poll called at the end of rt_halt */
++
+ void rt_poll(CPU *cpu) {
+     rt_poll_pending = 0;
+     if (rt_state_request) rt_state_poll(cpu);
+     park_on_quit();
++    if (halted) {
++        halted = 0; /* the handlers it runs poll as usual */
++    } else if (rt_paced) {
++        /* Code that waits by going round a loop until an interrupt handler changes a word in memory (the movies'
++         * player) comes to the same place with the same registers: time goes to the next event, as in rt_halt, and
++         * the loop's next turn polls again. */
++        static uint32_t last_pc, last_r[16];
++        int spins = !irq_wanted() && cpu->poll_pc && cpu->poll_pc == last_pc && !memcmp(last_r, cpu->r, sizeof last_r);
++        last_pc = cpu->poll_pc;
++        memcpy(last_r, cpu->r, sizeof last_r);
++        if (spins) {
++            paced_skip();
++            rt_poll_pending = 1;
++        }
++    }
+     sched_update();
+     /* Like hardware, re-enter the handler while interrupts remain pending: the SDK handler services one
+      * source per entry (the lowest bit), so a frequent source such as HBlank must not starve the rest. */
+@@ -455,12 +553,20 @@ void rt_halt(CPU *cpu) {
+         sched_update();
+         if (irq_wanted()) break;
+         uint64_t cycles = next_event_delay();
++        if (rt_paced) { /* straight to it */
++            uint64_t now = sched_now();
++            base_ns = SDL_GetTicksNS();
++            base_cycles = now + SDL_max(cycles, 1);
++            continue;
++        }
+         Uint64 t = strips_ticks_ns();
+         SDL_DelayPrecise((Uint64)((double)cycles * (1e9 / RT_CLOCK_HZ) / speed) + 1);
+         halt_ns += strips_ticks_ns() - t;
+     }
+     game_waiting = 0;
++    halted = 1;
+     rt_poll(cpu);
++    halted = 0;
+ }
+ 
+ void rt_intr_wait(CPU *cpu, int discard, uint32_t mask) {
+diff --git a/runtime/strips.c b/runtime/strips.c
+index d8f1be1..1b978ed 100644
+--- a/runtime/strips.c
++++ b/runtime/strips.c
+@@ -22,6 +22,9 @@
+ #include <stdatomic.h>
+ 
+ #include "strips.h"
++#ifdef __vita__
++#include "vita.h"
++#endif
+ 
+ #define SPIN_NS 200000  /* lines come every ~60 us while a frame draws; idle longer than this, sleep */
+ #define SPIN_CHECK 1024 /* spins between looks at the clock (a syscall on some 32-bit ARM kernels) */
+@@ -61,7 +64,11 @@ static atomic_int quit;
+ static atomic_int helpers_on; /* helpers below this draw (the level less 1); the others sleep (park) */
+ static atomic_int level;            /* set by the game thread (strips_frame), logged by the display's */
+ static int level_max, level_fixed;
++#ifdef __vita__ /* no compiler support for thread variables without pthreads */
++#define my_worker (*vita_worker())
++#else
+ static _Thread_local int my_worker; /* the calling thread's worker number: 0 but on the side thread */
++#endif
+ /* The host clock as the side thread last read it, spinning between jobs (clock_live): reading the clock is a system
+  * call on some 32-bit ARM kernels (1.3 us on the J7), and the scheduler reads it a thousand times a frame. */
+ static _Atomic uint64_t clock_ns;
+@@ -138,6 +145,9 @@ static void park(Waiter *w) {
+ static int helper_main(void *arg) {
+     Waiter *w = arg;
+     my_worker = w->worker;
++#ifdef __vita__
++    vita_thread_setup(my_worker == 2 ? "strip 2" : "strip 3");
++#endif
+     for (int seen = atomic_load(&gen.v);;) {
+         while (w->worker - 2 >= atomic_load(&helpers_on) && !atomic_load(&quit)) park(w), seen = atomic_load(&gen.v);
+         if ((seen = await(w, &gen.v, seen, 0)) < 0) return 0;
+@@ -148,6 +158,9 @@ static int helper_main(void *arg) {
+ static int side_main(void *arg) {
+     Waiter *w = arg;
+     my_worker = w->worker;
++#ifdef __vita__
++    vita_thread_setup("side");
++#endif
+     for (int seen = 0;;) {
+         if ((seen = await(w, &side_gen.v, seen, 1)) < 0) return 0;
+         side_fn(side_ctx);
+@@ -182,7 +195,9 @@ void strips_init(void) {
+     int threads;
+     const char *v = SDL_getenv("EGG_RENDER_THREADS");
+     if (v && *v) threads = SDL_atoi(v);
+-#ifdef __ANDROID__
++#if defined(__vita__)
++    else threads = vita_strip_threads();
++#elif defined(__ANDROID__)
+     /* At most 4 (a mid-range phone's 2 fast cores and some of its slow ones, the rest left to the display, sound
+      * and the system), and only as many as the level asks for. */
+     else threads = SDL_min(SDL_GetNumLogicalCPUCores() - 1, 4);
+diff --git a/runtime/thread.c b/runtime/thread.c
+index df582e2..bf1a696 100644
+--- a/runtime/thread.c
++++ b/runtime/thread.c
+@@ -15,11 +15,17 @@
+ 
+ #define MINICORO_IMPL
+ #define MCO_NO_DEBUG
++#ifdef __vita__
++#define MCO_NO_MULTITHREAD /* one thread runs them all */
++#endif
+ #include "steam_text.h"
+ #include "third_party/minicoro.h"
+ 
+ #include "dispatch.h"
+ #include "rt.h"
++#ifdef __vita__
++#include "vita.h"
++#endif
+ 
+ /* Game addresses. */
+ #define CP_SAVE_CONTEXT 0x02010d18u     /* divider/sqrt state, called by the original routines */
+@@ -91,15 +97,33 @@ static void coro_entry(mco_coro *co) {
+     else thread_body(t);
+ }
+ 
++/* Stack use of the game threads (EGG_STACK_LOG=1): painted when made, the deepest byte changed looked up on request. */
++static void stack_paint(mco_coro *co) { memset(co->stack_base, 0xA5, co->stack_size - 4096); }
++size_t rt_thread_stack_used(int slot, size_t *size) {
++    if (!threads[slot]) return 0;
++    mco_coro *co = threads[slot]->co;
++    const uint8_t *b = co->stack_base;
++    size_t i = 0;
++    while (i < co->stack_size && b[i] == 0xA5) i++;
++    *size = co->stack_size;
++    return co->stack_size - i;
++}
++
+ static RtThread *thread_new(void) {
+     int slot = 0;
+     while (slot < MAX_THREADS && threads[slot]) slot++;
+     if (slot == MAX_THREADS) rt_fatal(rt_cur_cpu, "too many game threads");
+     RtThread *t = calloc(1, sizeof *t);
++#ifdef __vita__
++    mco_desc desc = mco_desc_init(coro_entry, vita_stack_size());
++    desc.alloc_cb = vita_stack_alloc, desc.dealloc_cb = vita_stack_free;
++#else
+     mco_desc desc = mco_desc_init(coro_entry, THREAD_STACK_SIZE);
++#endif
+     desc.user_data = t;
+     if (!t || mco_create(&t->co, &desc) != MCO_SUCCESS) rt_fatal(rt_cur_cpu, "cannot create coroutine");
+     threads[slot] = t;
++    if (getenv("EGG_STACK_LOG")) stack_paint(t->co);
+     return t;
+ }
+ 
+@@ -266,6 +290,16 @@ void rt_threads_run(void (*boot)(CPU *cpu)) {
+     }
+ }
+ 
++void rt_threads_stack_log(void) { /* only reads the stacks: harmless from another thread */
++    char line[200] = "";
++    int n = 0;
++    for (int i = 0; i < MAX_THREADS && n < (int)sizeof line - 24; i++) {
++        size_t size = 0, used = rt_thread_stack_used(i, &size);
++        if (used) n += snprintf(line + n, sizeof line - (size_t)n, " %d:%uK", i, (unsigned)((used + 1023) >> 10));
++    }
++    rt_log("stacks:%s", line);
++}
++
+ void rt_threads_log(void) {
+     for (int i = 0; i < MAX_THREADS; i++) {
+         RtThread *t = threads[i];
+diff --git a/runtime/video.c b/runtime/video.c
+index ce36efb..ed048a0 100644
+--- a/runtime/video.c
++++ b/runtime/video.c
+@@ -12,6 +12,9 @@
+ #include "strips.h"
+ #include "video.h"
+ #include "widescreen.h"
++#ifdef __vita__
++#include "vita.h"
++#endif
+ 
+ #define PAGE 0x4000u
+ #define PAGE_SHIFT 14
+@@ -316,8 +319,12 @@ static int render_check, render_profile;
+ static int engines_apart; /* the engines draw this frame's lines at once (video_render_line) */
+ enum { PROF_BG, PROF_OBJS, PROF_MIX, PROF_LINE_A, PROF_LINE_B, PROF_FRAME_START, PROF_COUNT };
+ static uint64_t prof_by[2][PROF_COUNT]; /* by thread: the game's, the side thread's (strips_side) */
++#ifdef __vita__
++#define prof prof_by[*vita_worker() == 1]
++#else
+ static _Thread_local int prof_lane;
+ #define prof prof_by[prof_lane]
++#endif
+ #define PROF(i, stmt)                                                                                             \
+     do {                                                                                                          \
+         if (render_profile) {                                                                                     \
+@@ -407,6 +414,9 @@ void video_reset(void) {
+     if (!present_lock) present_lock = SDL_CreateMutex();
+     if (!present_cond) present_cond = SDL_CreateCondition();
+     render_check = SDL_getenv("EGG_RENDER_CHECK") != NULL, render_profile = SDL_getenv("EGG_RENDER_PROFILE") != NULL;
++#ifdef __vita__
++    render_profile = vita_opt.profile;
++#endif
+     video_vramcnt_written();
+ }
+ 
+@@ -5246,7 +5256,9 @@ static int frame_skipped(void) {
+ }
+ 
+ static void side_line(void *ctx) {
++#ifndef __vita__
+     prof_lane = 1;
++#endif
+     draw_engine_rows(&engines[1], *(const int *)ctx);
+ }
+ 
