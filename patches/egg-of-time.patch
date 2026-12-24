@@ -81,10 +81,19 @@ index dc6bf69..87dafbd 100644
              SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Egg of Time", msg, NULL);
          }
 diff --git a/runtime/main.c b/runtime/main.c
-index d33d22b..0a880f4 100644
+index d33d22b..12b11fb 100644
 --- a/runtime/main.c
 +++ b/runtime/main.c
-@@ -38,7 +38,15 @@
+@@ -26,6 +26,8 @@
+ #include "gfx_mod.h"
+ #include "resume.h"
+ #include "rt.h"
++void sched_split_log(void); /* where a frame's time goes, to the log */
++extern double rt_paced_rate; /* emulated time while the game's code runs, to the host's */
+ #include "strips.h"
+ #include "single_screen.h"
+ #include "sound.h"
+@@ -38,7 +40,15 @@
  #include "video.h"
  #include "vpad.h"
  #include "second_display.h"
@@ -100,7 +109,7 @@ index d33d22b..0a880f4 100644
  static SDL_AtomicInt game_finished;
  
  void rt_log(const char *fmt, ...) {
-@@ -102,6 +110,11 @@ static void find_dirs(void) {
+@@ -102,6 +112,11 @@ static void find_dirs(void) {
      }
      SDL_free(text);
  }
@@ -112,7 +121,7 @@ index d33d22b..0a880f4 100644
  #else
  static void find_dirs(void) {
      const char *base = SDL_GetBasePath();
-@@ -145,19 +158,33 @@ static void *default_log_userdata;
+@@ -145,19 +160,33 @@ static void *default_log_userdata;
  
  static void SDLCALL log_output(void *userdata, int category, SDL_LogPriority priority, const char *message) {
      (void)userdata;
@@ -146,7 +155,7 @@ index d33d22b..0a880f4 100644
      snprintf(path, sizeof path, "%seggoftime.log", rt_data_dir());
      log_file = fopen(path, "w");
      if (log_file) {
-@@ -214,6 +241,9 @@ _Noreturn void rt_fatal(CPU *cpu, const char *fmt, ...) {
+@@ -214,6 +243,9 @@ _Noreturn void rt_fatal(CPU *cpu, const char *fmt, ...) {
          f = fopen(path, "wb");
          if (f) { fwrite(rt_itcm, 1, RT_ITCM_SIZE, f); fclose(f); }
      }
@@ -156,7 +165,7 @@ index d33d22b..0a880f4 100644
      fflush(stderr);
      exit(1);
  }
-@@ -261,6 +291,10 @@ static void keep_on_fast_cores(void) {
+@@ -261,6 +293,10 @@ static void keep_on_fast_cores(void) {
  
  static int SDLCALL game_thread(void *arg) {
      (void)arg;
@@ -167,7 +176,7 @@ index d33d22b..0a880f4 100644
      keep_on_fast_cores();
      rt_threads_run(rt_boot);
      SDL_SetAtomicInt(&game_finished, 1);
-@@ -478,6 +512,12 @@ static SDL_Gamepad *first_gamepad(void) {
+@@ -478,6 +514,12 @@ static SDL_Gamepad *first_gamepad(void) {
  
  int main(int argc, char **argv) {
      open_log();
@@ -175,12 +184,12 @@ index d33d22b..0a880f4 100644
 +#ifdef __vita__
 +    rt_log("ct-vita " EGG_VERSION);
 +    vita_start();
-+    rt_paced = vita_opt.fast_halt;
++    rt_paced = vita_opt.fast_halt, rt_paced_rate = vita_opt.game_rate / 100.0;
 +#endif
  #ifdef __ANDROID__
      /* Landscape, either way up (the manifest's sensorLandscape): SDL otherwise lets a resizable window turn to
       * portrait. Portrait comes as a layout of its own (later). */
-@@ -485,6 +525,9 @@ int main(int argc, char **argv) {
+@@ -485,6 +527,9 @@ int main(int argc, char **argv) {
  #endif
      /* Wayland and X11 match the window to eggoftime.desktop by this name, for its icon in the taskbar. */
      SDL_SetHint(SDL_HINT_APP_ID, "eggoftime");
@@ -190,7 +199,7 @@ index d33d22b..0a880f4 100644
      if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMEPAD)) {
          SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "SDL_Init: %s", SDL_GetError());
          return 1;
-@@ -503,7 +546,9 @@ int main(int argc, char **argv) {
+@@ -503,7 +548,9 @@ int main(int argc, char **argv) {
      cheevos_init(); /* RetroAchievements: logs in with the saved login */
      la_init(ra_active); /* Egg of Time's own achievements, while RetroAchievements is logged out */
      if (display_setting_get(SET_MODS)) gfxmod_load(); /* graphics mods: into the ROM in memory, and HD art */
@@ -200,7 +209,7 @@ index d33d22b..0a880f4 100644
      st_init(); /* the Steam translation, when chosen: the game's text files rebuilt in the ROM in memory */
      spu_open_output();
      /* A resume state: ask the player first (not when a test loads its own state) */
-@@ -514,7 +559,7 @@ int main(int argc, char **argv) {
+@@ -514,7 +561,7 @@ int main(int argc, char **argv) {
      SDL_PropertiesID props = SDL_CreateProperties();
      SDL_SetPointerProperty(props, SDL_PROP_THREAD_CREATE_ENTRY_FUNCTION_POINTER, (void *)game_thread);
      SDL_SetStringProperty(props, SDL_PROP_THREAD_CREATE_NAME_STRING, "arm9");
@@ -209,7 +218,7 @@ index d33d22b..0a880f4 100644
      SDL_Thread *t = SDL_CreateThreadWithProperties(props);
      SDL_DestroyProperties(props);
      if (!t) {
-@@ -554,7 +599,7 @@ int main(int argc, char **argv) {
+@@ -554,7 +601,7 @@ int main(int argc, char **argv) {
      Beat frame_beat = {0}, present_beat = {0};
      uint64_t present_period = SDL_NS_PER_SECOND / 60, presented_t = 0;
      /* EGG_LOG_FPS=1: log window frames and game frames (VBlanks) per second. */
@@ -218,7 +227,7 @@ index d33d22b..0a880f4 100644
      Uint64 fps_at = SDL_GetTicks() + 1000, game_frames = rt_frame_count, drawn_from = 0; /* drawn: frames not skipped */
      /* Holding Exit game's key or button for EXIT_HOLD_MS quits. The message waits, as that button can also be pressed
       * (the gamepad's SELECT). */
-@@ -966,13 +1011,19 @@ int main(int argc, char **argv) {
+@@ -966,13 +1013,20 @@ int main(int argc, char **argv) {
          display_frame(screens, party_on ? party_px : NULL, still_on ? still_px : NULL, ui_on ? ui_px : NULL, main_w, main_h, new_frame, lag_x, lag_y,
                        &still_at, hd.on && !sysmenu_is_open() ? &hd : NULL);
          presented++;
@@ -231,6 +240,7 @@ index d33d22b..0a880f4 100644
 +            if (getenv("EGG_STACK_LOG")) rt_threads_stack_log();
              rt_log("fps: window %d, drawn %llu, game %llu, draw threads %d", presented, (unsigned long long)(shown_serial - drawn_from),
                     (unsigned long long)(rt_frame_count - game_frames), 1 + strips_level());
++            if (rt_paced) sched_split_log();
              drawn_from = shown_serial;
              presented = 0;
              game_frames = rt_frame_count;
@@ -239,6 +249,238 @@ index d33d22b..0a880f4 100644
          }
          /* Framerate: pace the window's frames (the game runs on its own clock). */
          uint64_t frame_ns = display_frame_ns();
+diff --git a/runtime/mix_fast.h b/runtime/mix_fast.h
+new file mode 100644
+index 0000000..019f9ab
+--- /dev/null
++++ b/runtime/mix_fast.h
+@@ -0,0 +1,226 @@
++/* The usual lines' pixels, eight at a time (included by video.c, before mix_strip).
++ *
++ * mix_strip decides everything for each pixel, the scenes with an effect of their own included: some 260 cycles a
++ * pixel on the Vita's Cortex-A9, two thirds of the port's whole time. Here a line is cut where something changes
++ * along it (the windows' edges, the margins, the room's ends), so that within a segment only the layers' pixels
++ * differ, and those go through NEON. Anything out of the ordinary is left to mix_slow, whose result this one's must
++ * equal: EGG_RENDER_CHECK=1 compares every line. */
++typedef uint16_t V8 __attribute__((vector_size(16)));
++typedef int16_t V8s __attribute__((vector_size(16)));
++typedef uint8_t V8b __attribute__((vector_size(8)));
++
++static int mix_fast_on = 1;
++static uint32_t mix_fast_px, mix_slow_px; /* pixels each drew (log) */
++
++static inline V8 v_load(const uint16_t *p) { V8 v; memcpy(&v, p, 16); return v; }
++static inline V8 v_load8(const uint8_t *p) { V8b b; memcpy(&b, p, 8); return __builtin_convertvector(b, V8); }
++static inline V8 v_dup(uint16_t x) { return (V8){x, x, x, x, x, x, x, x}; }
++static inline V8 v_sel(V8 m, V8 a, V8 b) {
++#ifdef __ARM_NEON
++    return (V8)vbslq_u16((uint16x8_t)m, (uint16x8_t)a, (uint16x8_t)b);
++#else
++    return (a & m) | (b & ~m);
++#endif
++}
++static inline V8 v_min(V8 a, V8 b) {
++#ifdef __ARM_NEON
++    return (V8)vminq_u16((uint16x8_t)a, (uint16x8_t)b);
++#else
++    return v_sel((V8)(a < b), a, b);
++#endif
++}
++static inline V8 v_top(V8 v) { return (V8)((V8s)v >> 15); } /* bit 15 to the whole lane */
++static inline V8 v_blend(V8 a, V8 b, V8 ea, V8 eb) {
++    const V8 k = v_dup(31);
++    V8 r = v_min(((a & k) * ea + (b & k) * eb) >> 4, k);
++    V8 g = v_min(((a >> 5 & k) * ea + (b >> 5 & k) * eb) >> 4, k);
++    V8 l = v_min(((a >> 10 & k) * ea + (b >> 10 & k) * eb) >> 4, k);
++    return r | g << 5 | l << 10;
++}
++static inline V8 v_brighten(V8 a, V8 evy, int up) {
++    const V8 k = v_dup(31);
++    V8 r = a & k, g = a >> 5 & k, l = a >> 10 & k;
++    if (up) r += ((k - r) * evy) >> 4, g += ((k - g) * evy) >> 4, l += ((k - l) * evy) >> 4;
++    else r -= (r * evy) >> 4, g -= (g * evy) >> 4, l -= (l * evy) >> 4;
++    return r | g << 5 | l << 10;
++}
++static inline void v_rgba(uint32_t *out, V8 c) {
++    const V8 k = v_dup(31);
++    V8 r = c & k, g = c >> 5 & k, l = c >> 10 & k;
++    V8 lo = (r << 3 | r >> 2) | (g << 3 | g >> 2) << 8, hi = (l << 3 | l >> 2) | v_dup(0xFF00);
++#ifdef __ARM_NEON
++    uint16x8x2_t z = {{(uint16x8_t)lo, (uint16x8_t)hi}};
++    vst2q_u16((uint16_t *)out, z);
++#else
++    for (int i = 0; i < 8; i++) out[i] = (uint32_t)hi[i] << 16 | lo[i];
++#endif
++}
++
++/* What a segment's columns have in common. */
++typedef struct MixSeg {
++    int side, winobj;    /* winobj: outside the windows, the sprite window's pixels choose between ctl and ctl_in */
++    uint32_t ctl, ctl_in;
++} MixSeg;
++
++enum { A_FIRST = 1, A_SECOND = 2, A_SEMI = 4, A_LAYER = 3 /* shift */ };
++
++/* Columns x0..x1-1, at least eight; 0 if a sprite there needs mix_slow. */
++static int mix_segment(const MixCtx *c, MixAcc *acc, const MixSeg *g, int x0, int x1) {
++    const ObjLine *o = c->o;
++    const uint32_t ctl_any = g->ctl | (g->winobj ? g->ctl_in : 0);
++    int sprites = 0;
++    if (c->objs && (ctl_any & 0x10)) {
++        uint16_t any = 0, odd = 0;
++        for (int x = x0; x < x1; x++) any |= o->color[x], odd |= (uint16_t)((o->color[x] >> 15) & (o->alpha[x] < 0xFE));
++        if (odd) return 0; /* a bitmap sprite, with a share of its own */
++        sprites = any >> 15;
++    }
++    const uint16_t bldcnt = c->bld[g->side][0];
++    const int effect = c->effects[g->side], n = c->orders[g->side][0], y = c->y, track = c->e->track_top;
++    const uint8_t *ord = c->order[g->side][0], *ord_p = c->order_prio[g->side][0];
++    V8 attr[6];
++    for (int l = 0; l < 6; l++)
++        attr[l] = v_dup((uint16_t)((bldcnt >> l & 1 ? A_FIRST : 0) | (bldcnt >> (8 + l) & 1 ? A_SECOND : 0) | l << A_LAYER));
++    const V8 eva = v_dup((uint16_t)c->evas[g->side]), evb = v_dup((uint16_t)c->evbs[g->side]), evy = v_dup((uint16_t)c->evy);
++    const V8 color = v_dup(0x7FFF), back = v_dup(c->backdrop), one = v_dup(1);
++    const int may_blend = effect && (bldcnt & 0x3F) && (ctl_any & 0x20);
++    int marker = 0;
++    for (int x = x0;; x += 8) {
++        if (x + 8 > x1) {
++            if (x >= x1) break;
++            x = x1 - 8; /* the last eight again, whole: each column depends on nothing but its layers */
++        }
++        V8 ctl = v_dup((uint16_t)g->ctl);
++        if (g->winobj) ctl = v_sel((V8)(v_load8(&o->win[x]) != 0), v_dup((uint16_t)g->ctl_in), ctl);
++        V8 c0 = back, c1 = back, a0 = attr[5], a1 = attr[5]; /* the top layer and the one under it, back to front */
++        V8 oc = back, om = back, op = back, oa = back;
++        if (sprites) {
++            oc = v_load(&o->color[x]);
++            om = v_top(oc) & v_top(ctl << 11);
++            oc &= color;
++            op = v_load8(&o->prio[x]);
++            oa = attr[4] | ((V8)(v_load8(&o->alpha[x]) == 0xFE) & v_dup(A_SEMI));
++        }
++        int above = 4; /* sprites of this priority and further back are in place */
++        for (int k = n - 1; k >= -1; k--) {
++            int p = k >= 0 ? ord_p[k] : -1; /* first the sprites behind BG k: those of a priority over p */
++            if (sprites && p + 1 < above) {
++                V8 m = om;
++                if (p >= 0) m &= (V8)(op > v_dup((uint16_t)p));
++                if (above < 4) m &= (V8)(op < v_dup((uint16_t)above));
++                c1 = v_sel(m, c0, c1), a1 = v_sel(m, a0, a1);
++                c0 = v_sel(m, oc, c0), a0 = v_sel(m, oa, a0);
++                above = p + 1;
++            }
++            if (k < 0) break;
++            int bg = ord[k];
++            if (!(ctl_any >> bg & 1)) continue;
++            V8 s = v_load(&c->src[bg][x]), m = v_top(s);
++            if (g->winobj) m &= v_top(ctl << (15 - bg));
++            s &= color;
++            c1 = v_sel(m, c0, c1), a1 = v_sel(m, a0, a1);
++            c0 = v_sel(m, s, c0), a0 = v_sel(m, attr[bg], a0);
++        }
++        if (track) { /* bottom_top, as mix_slow has it with no buttons over the map (panel_ui) */
++            int wx = x - c->m;
++            V8 l0 = a0 >> A_LAYER, l1 = a1 >> A_LAYER, is_obj = (V8)(l0 == 4);
++            V8 uc = v_sel(is_obj, c1, c0), ul = v_sel(is_obj, l1, l0), tc = c0 & color, u = uc & color;
++            V8b b0 = __builtin_convertvector(l0, V8b), b1 = __builtin_convertvector(ul, V8b);
++            memcpy(&bottom_top.color[y][wx], &tc, 16), memcpy(&bottom_top.under_color[y][wx], &u, 16);
++            memcpy(&bottom_top.layer[y][wx], &b0, 8), memcpy(&bottom_top.under_layer[y][wx], &b1, 8);
++            if (wx >= SS_MAP_X && wx < SS_MAP_X + SS_MAP_W && y >= SS_MAP_Y && y < SS_MAP_Y + SS_MAP_H) {
++                V8 mk = is_obj & (c0 | v_dup(OPAQUE));
++                memcpy(&marker_now[y][wx], &mk, 16);
++                if (sprites) for (int i = 0; i < 8; i++) marker |= is_obj[i];
++            }
++        }
++        if (sprites || may_blend) {
++            V8 second = -(a1 >> 1 & one), semi = second & -(a0 >> 2 & one);
++            V8 on = may_blend ? v_top(ctl << 10) & -(a0 & one) & ~semi : v_dup(0);
++            V8 mixed = effect == 1 ? semi | (on & second) : semi, top = c0;
++            c0 = v_sel(mixed, v_blend(top, c1, eva, evb), c0);
++            if (may_blend && effect >= 2) c0 = v_sel(on, v_brighten(top, evy, effect == 2), c0);
++        }
++        v_rgba(&c->dst[x], c0);
++    }
++    acc->marker_seen |= marker != 0;
++    return 1;
++}
++
++static void mix_slow(void *ctx, int worker, int chunk, int x0, int x1);
++
++static void mix_strip(void *ctx, int worker, int chunk, int x0, int x1) {
++    const MixCtx *c = ctx;
++    const Engine *e = c->e;
++    MixAcc *acc = &c->acc[chunk];
++    const int m = c->m, windows = c->win0 || c->win1 || c->winobj;
++    int plain = mix_fast_on && !c->pass && !c->hd && !c->is3d && !e->clouds && !e->still_bgs && !e->sel_shift && !e->ring && !c->ray_row &&
++                !e->radial_bgs && !e->zoom_bgs && !(e->track_top && (e->panel_ui || c->y < 0 || c->y >= SCREEN_H)) && x1 - x0 >= 16;
++    if (plain && c->edge) {
++        uint8_t any = 0;
++        for (int x = x0; x < x1; x++) any |= c->edge[x];
++        plain = !any; /* the Steam release's room edges */
++    }
++    if (!plain) {
++        mix_slow(ctx, worker, chunk, x0, x1);
++        return;
++    }
++    /* The columns where a new segment starts, in screen columns (vx: the windows' own, moved with the view). */
++    int cut[40], n = 0;
++    const int v = e->view_x;
++#define CUT(col) (cut[n++] = SDL_clamp((col) + m, x0, x1))
++    CUT(0), CUT(SIDE_COLS), CUT(SCREEN_W - SIDE_COLS), CUT(SCREEN_W);
++    if (v) CUT(-v), CUT(SIDE_COLS - v), CUT(SCREEN_W - SIDE_COLS - v), CUT(SCREEN_W - v);
++    if (e->room_clip) CUT(e->room_x0), CUT(e->room_x1);
++    if (e->track_top) CUT(SS_MAP_X), CUT(SS_MAP_X + SS_MAP_W);
++    if (windows) {
++        const uint16_t h[2] = {c->w0h, c->w1h};
++        const int16_t *ext[2] = {c->ext0, c->ext1};
++        const int in[2] = {c->in_w0y, c->in_w1y};
++        for (int w = 0; w < 2; w++) {
++            if (!in[w]) continue;
++            CUT((h[w] >> 8) - v), CUT((h[w] & 0xFF) - v);
++            if (ext[w]) CUT(ext[w][0] - v), CUT(ext[w][1] - v);
++        }
++        if (!v) CUT(0), CUT(SCREEN_W);
++    }
++#undef CUT
++    for (int i = 1; i < n; i++) { /* sorted */
++        int t = cut[i], j = i;
++        for (; j > 0 && cut[j - 1] > t; j--) cut[j] = cut[j - 1];
++        cut[j] = t;
++    }
++    cut[n++] = x1;
++    int slow_from = -1; /* columns left to mix_slow, put together with the next ones' if they are too */
++    uint32_t fast = 0;
++    for (int i = 0, a = x0; i < n; i++) {
++        int b = cut[i];
++        if (b <= a) continue;
++        int sx = a - m, off = sx < 0 || sx >= SCREEN_W, side = off || c->line_side;
++        int vx = sx + v, vwx = SDL_clamp(vx, 0, SCREEN_W - 1);
++        int beyond = e->room_clip && (sx < e->room_x0 || sx >= e->room_x1 || (e->rows && (c->y < e->room_y0 || c->y >= e->room_y1)));
++        MixSeg g = {.side = side, .ctl = 0x3F};
++        int done = 0;
++        if (windows) {
++            if (c->in_w0y && in_window(vx, vwx, c->w0h, c->ext0)) g.ctl = c->winin & 0x3F;
++            else if (c->in_w1y && in_window(vx, vwx, c->w1h, c->ext1)) g.ctl = (c->winin >> 8) & 0x3F;
++            else g.ctl = c->winout & 0x3F, g.winobj = c->winobj != 0, g.ctl_in = (c->winout >> 8) & 0x3F;
++        }
++        if (b - a >= 8 && !(off && c->margin_kept && !c->box) && !(!side && !c->margin_kept && (side_col(sx) || side_col(vx)))) {
++            if (beyond) { /* only the void, unless a layer goes on there */
++                if (!e->repeat_bgs && !c->own_bgs && !e->track_top) {
++                    for (int x = a; x < b; x++) c->dst[x] = e->void_col;
++                    done = 1;
++                }
++            } else if (!(off && c->backdrop != e->open_backdrop) && !(e->track_top && off)) {
++                done = mix_segment(c, acc, &g, a, b);
++            }
++        }
++        if (!done && slow_from < 0) slow_from = a;
++        if (done && slow_from >= 0) mix_slow(ctx, worker, chunk, slow_from, a), slow_from = -1;
++        if (done) fast += (uint32_t)(b - a);
++        a = b;
++    }
++    if (slow_from >= 0) mix_slow(ctx, worker, chunk, slow_from, x1);
++    if (render_profile) mix_fast_px += fast, mix_slow_px += (uint32_t)(x1 - x0) - fast; /* several threads add: about right */
++}
 diff --git a/runtime/rt.h b/runtime/rt.h
 index 5ab0dec..e5e5883 100644
 --- a/runtime/rt.h
@@ -278,7 +520,7 @@ index 266a8d1..2d8b934 100644
      ElfLib *lib = elf_load(path, runtime_symbol, why, sizeof why);
      if (!lib) {
 diff --git a/runtime/sched.c b/runtime/sched.c
-index dccf474..9bdabe7 100644
+index dccf474..8bc3cab 100644
 --- a/runtime/sched.c
 +++ b/runtime/sched.c
 @@ -20,6 +20,9 @@
@@ -291,7 +533,7 @@ index dccf474..9bdabe7 100644
  
  uint64_t rt_frame_count;
  
-@@ -38,7 +41,49 @@ static int line_phase = LINE_HBLANK;
+@@ -38,7 +41,68 @@ static int line_phase = LINE_HBLANK;
  static uint64_t halt_ns; /* the game thread's sleep waiting for an interrupt this frame (strips_frame) */
  static int time_dropped; /* host time dropped this frame (sched_now): the host too slow (strips_frame) */
  
@@ -301,21 +543,39 @@ index dccf474..9bdabe7 100644
 + * the game miss the VBlank it was working for, and a frame has no more waits than one: the usual way sleeps up to
 + * each line's start, 15 thousand times a second. */
 +int rt_paced;
-+#define PACED_RATE 0.5
++double rt_paced_rate = 0.5;
++#define PACED_RATE rt_paced_rate
 +#define FRAME_NS ((Uint64)(RT_FRAME_LINES * RT_LINE_CYCLES * 1e9 / RT_CLOCK_HZ))
 +static Uint64 paced_next;  /* when the next VBlank is due */
 +static int64_t paced_late; /* how late the last one was (0: it waited) */
++
++/* Where the game thread's time goes (paced time, sched_split_log); the rest is the game's own code and its events. */
++enum { SPLIT_DRAW, SPLIT_END, SPLIT_WAIT, SPLIT_FRAMES, SPLIT_POLLS, SPLIT_SPINS, SPLIT_COUNT };
++static Uint64 split_ns[SPLIT_COUNT], split_from[SPLIT_COUNT], split_at;
++
++void sched_split_log(void) { /* from another thread: only reads the counters */
++    Uint64 now[SPLIT_COUNT], d[SPLIT_COUNT], t = SDL_GetTicksNS(), span = t - split_at;
++    for (int i = 0; i < SPLIT_COUNT; i++) now[i] = split_ns[i], d[i] = now[i] - split_from[i], split_from[i] = now[i];
++    int first = !split_at;
++    split_at = t;
++    if (first || !d[SPLIT_FRAMES]) return;
++    double k = 1e-6 / (double)d[SPLIT_FRAMES];
++    Uint64 known = d[SPLIT_DRAW] + d[SPLIT_END] + d[SPLIT_WAIT];
++    rt_log("frame: %.1f ms = draw %.1f, end %.1f, wait %.1f, game %.1f; polls %u, spins %u", (double)span * k, (double)d[SPLIT_DRAW] * k,
++           (double)d[SPLIT_END] * k, (double)d[SPLIT_WAIT] * k, span > known ? (double)(span - known) * k : 0.0,
++           (unsigned)(d[SPLIT_POLLS] / d[SPLIT_FRAMES]), (unsigned)(d[SPLIT_SPINS] / d[SPLIT_FRAMES]));
++}
 +
 +static void paced_hold(Uint64 since) { base_ns += SDL_GetTicksNS() - since; } /* none of it was emulated time */
 +
 +/* At a VBlank, its frame drawn: waits until it is due. A host too slow for it is waited for, up to two frames. */
 +static void paced_wait(void) {
 +    Uint64 t = SDL_GetTicksNS(), frame = FRAME_NS / (Uint64)speed;
++    paced_late = paced_next ? (int64_t)(t - paced_next) : 0; /* before the late time is dropped: frame skip goes by it */
 +    if (!paced_next || t > paced_next + 2 * frame) {
 +        time_dropped = paced_next != 0;
 +        paced_next = t;
 +    }
-+    paced_late = (int64_t)(t - paced_next);
 +    if (t < paced_next) {
 +#ifdef __vita__
 +        vita_sleep_ns(paced_next - t);
@@ -323,6 +583,7 @@ index dccf474..9bdabe7 100644
 +        SDL_DelayPrecise(paced_next - t);
 +#endif
 +        halt_ns += SDL_GetTicksNS() - t;
++        split_ns[SPLIT_WAIT] += SDL_GetTicksNS() - t;
 +        paced_late = 0;
 +    }
 +    paced_next += frame;
@@ -341,7 +602,7 @@ index dccf474..9bdabe7 100644
      Uint64 t = strips_ticks_ns(); /* the clock is a system call on some phones (strips.h) */
      uint64_t now = base_cycles + (uint64_t)((double)(t - base_ns) * (RT_CLOCK_HZ / 1e9) * speed);
      /* Host stall: time more than VIDEO_MAX_LAG lines ahead of video is dropped, the game held up with it. Lines
-@@ -60,6 +105,7 @@ uint64_t sched_now(void) {
+@@ -60,6 +124,7 @@ uint64_t sched_now(void) {
  void rt_set_speed(int s) { SDL_SetAtomicInt(&speed_wanted, s); }
  
  int sched_video_lag(void) {
@@ -349,7 +610,7 @@ index dccf474..9bdabe7 100644
      uint64_t line = sched_now() / RT_LINE_CYCLES;
      return line > line_done ? (int)SDL_min(line - line_done, (uint64_t)VIDEO_MAX_LAG) : 0;
  }
-@@ -85,6 +131,8 @@ static int irq_wanted(void) { return (io_get32(0x210) & irq_flags) != 0; }
+@@ -85,6 +150,8 @@ static int irq_wanted(void) { return (io_get32(0x210) & irq_flags) != 0; }
  
  /* ---- video timing ---- */
  
@@ -358,7 +619,7 @@ index dccf474..9bdabe7 100644
  static uint16_t lyc(void) {
      uint16_t ds = io_get16(0x004);
      return (uint16_t)((ds >> 8) | ((ds & 0x80) << 1));
-@@ -92,8 +140,27 @@ static uint16_t lyc(void) {
+@@ -92,8 +159,27 @@ static uint16_t lyc(void) {
  
  /* Video time is the line whose events were raised last; it trails the host clock while drawing waits for
   * an interrupt handler (sched_update). Register reads catch up first. */
@@ -386,17 +647,17 @@ index dccf474..9bdabe7 100644
      return (uint16_t)(line_done % RT_FRAME_LINES);
  }
  
-@@ -119,7 +186,9 @@ static void video_line_start(uint64_t abs_line) {
+@@ -119,7 +205,9 @@ static void video_line_start(uint64_t abs_line) {
      uint16_t ds = io_get16(0x004);
      if (line == 192) {
          rt_frame_count++;
 +        Uint64 t0 = rt_paced ? SDL_GetTicksNS() : 0;
          video_end_frame();
-+        if (rt_paced) paced_wait(), paced_hold(t0);
++        if (rt_paced) split_ns[SPLIT_END] += SDL_GetTicksNS() - t0, split_ns[SPLIT_FRAMES]++, paced_wait(), paced_hold(t0);
          cheevos_frame();
          sp_frame();
          dp_frame();
-@@ -287,7 +356,6 @@ void dma_trigger(int start_mode) {
+@@ -287,7 +375,6 @@ void dma_trigger(int start_mode) {
   * gate's OBJ window square, a BG missing (fast forward beside the gate after Lucca arrives). Held lines catch up
   * once it waits, so game speed does not change. */
  #define FRAME_HOLD_MAX 128u /* lines */
@@ -404,7 +665,7 @@ index dccf474..9bdabe7 100644
  
  /* Fast forward: the game waits for VBlank discarding any already raised (OS_WaitVBlankIntr), so a frame whose
   * work is not done by line 192 loses the VBlank and a whole frame of game time. At 2x a frame has half the host
-@@ -302,7 +370,7 @@ static Uint64 frame_start_ns; /* host time the current frame's line 0 started */
+@@ -302,7 +389,7 @@ static Uint64 frame_start_ns; /* host time the current frame's line 0 started */
  
  static int ff_hold(uint64_t *now) {
      uint64_t at = (line_done + 1) * RT_LINE_CYCLES; /* the start of the next line */
@@ -413,7 +674,7 @@ index dccf474..9bdabe7 100644
          return 0;
      }
      Uint64 t = strips_ticks_ns();
-@@ -340,7 +408,13 @@ void sched_update(void) {
+@@ -340,7 +427,14 @@ void sched_update(void) {
          }
          if (line_phase == LINE_STARTED) {
              uint32_t l = (uint32_t)(line_done % RT_FRAME_LINES);
@@ -421,6 +682,7 @@ index dccf474..9bdabe7 100644
 +            if (l < 192 && rt_paced) {
 +                Uint64 t0 = SDL_GetTicksNS();
 +                video_render_line((int)l);
++                split_ns[SPLIT_DRAW] += SDL_GetTicksNS() - t0;
 +                paced_hold(t0);
 +            } else if (l < 192) {
 +                video_render_line((int)l);
@@ -428,7 +690,7 @@ index dccf474..9bdabe7 100644
              line_phase = LINE_DRAWN;
          } else if (line_done >= line) {
              break;
-@@ -401,8 +475,15 @@ int rt_stop_game(uint32_t timeout_ms) {
+@@ -401,8 +495,15 @@ int rt_stop_game(uint32_t timeout_ms) {
  /* Requests a poll every 0.5 ms so long-running game code still sees interrupts and video timing. */
  static int SDLCALL poll_ticker(void *arg) {
      (void)arg;
@@ -444,7 +706,7 @@ index dccf474..9bdabe7 100644
          rt_poll_pending = 1;
      }
      return 0;
-@@ -425,10 +506,27 @@ void sched_init(void) {
+@@ -425,10 +526,29 @@ void sched_init(void) {
      }
  }
  
@@ -452,6 +714,7 @@ index dccf474..9bdabe7 100644
 +
  void rt_poll(CPU *cpu) {
      rt_poll_pending = 0;
++    split_ns[SPLIT_POLLS]++;
      if (rt_state_request) rt_state_poll(cpu);
      park_on_quit();
 +    if (halted) {
@@ -465,6 +728,7 @@ index dccf474..9bdabe7 100644
 +        last_pc = cpu->poll_pc;
 +        memcpy(last_r, cpu->r, sizeof last_r);
 +        if (spins) {
++            split_ns[SPLIT_SPINS]++;
 +            paced_skip();
 +            rt_poll_pending = 1;
 +        }
@@ -472,7 +736,7 @@ index dccf474..9bdabe7 100644
      sched_update();
      /* Like hardware, re-enter the handler while interrupts remain pending: the SDK handler services one
       * source per entry (the lowest bit), so a frequent source such as HBlank must not starve the rest. */
-@@ -455,12 +553,20 @@ void rt_halt(CPU *cpu) {
+@@ -455,12 +575,20 @@ void rt_halt(CPU *cpu) {
          sched_update();
          if (irq_wanted()) break;
          uint64_t cycles = next_event_delay();
@@ -494,20 +758,22 @@ index dccf474..9bdabe7 100644
  
  void rt_intr_wait(CPU *cpu, int discard, uint32_t mask) {
 diff --git a/runtime/strips.c b/runtime/strips.c
-index d8f1be1..1b978ed 100644
+index d8f1be1..65dae94 100644
 --- a/runtime/strips.c
 +++ b/runtime/strips.c
-@@ -22,6 +22,9 @@
- #include <stdatomic.h>
+@@ -23,6 +23,11 @@
  
  #include "strips.h"
+ 
++extern int rt_paced; /* rt.h */
 +#ifdef __vita__
 +#include "vita.h"
 +#endif
- 
++
  #define SPIN_NS 200000  /* lines come every ~60 us while a frame draws; idle longer than this, sleep */
  #define SPIN_CHECK 1024 /* spins between looks at the clock (a syscall on some 32-bit ARM kernels) */
-@@ -61,7 +64,11 @@ static atomic_int quit;
+ #define MIN_COLS 64     /* a range narrower than this runs on the caller alone */
+@@ -61,7 +66,11 @@ static atomic_int quit;
  static atomic_int helpers_on; /* helpers below this draw (the level less 1); the others sleep (park) */
  static atomic_int level;            /* set by the game thread (strips_frame), logged by the display's */
  static int level_max, level_fixed;
@@ -519,7 +785,7 @@ index d8f1be1..1b978ed 100644
  /* The host clock as the side thread last read it, spinning between jobs (clock_live): reading the clock is a system
   * call on some 32-bit ARM kernels (1.3 us on the J7), and the scheduler reads it a thousand times a frame. */
  static _Atomic uint64_t clock_ns;
-@@ -138,6 +145,9 @@ static void park(Waiter *w) {
+@@ -138,6 +147,9 @@ static void park(Waiter *w) {
  static int helper_main(void *arg) {
      Waiter *w = arg;
      my_worker = w->worker;
@@ -529,7 +795,7 @@ index d8f1be1..1b978ed 100644
      for (int seen = atomic_load(&gen.v);;) {
          while (w->worker - 2 >= atomic_load(&helpers_on) && !atomic_load(&quit)) park(w), seen = atomic_load(&gen.v);
          if ((seen = await(w, &gen.v, seen, 0)) < 0) return 0;
-@@ -148,6 +158,9 @@ static int helper_main(void *arg) {
+@@ -148,6 +160,9 @@ static int helper_main(void *arg) {
  static int side_main(void *arg) {
      Waiter *w = arg;
      my_worker = w->worker;
@@ -539,7 +805,7 @@ index d8f1be1..1b978ed 100644
      for (int seen = 0;;) {
          if ((seen = await(w, &side_gen.v, seen, 1)) < 0) return 0;
          side_fn(side_ctx);
-@@ -182,7 +195,9 @@ void strips_init(void) {
+@@ -182,7 +197,9 @@ void strips_init(void) {
      int threads;
      const char *v = SDL_getenv("EGG_RENDER_THREADS");
      if (v && *v) threads = SDL_atoi(v);
@@ -550,6 +816,15 @@ index d8f1be1..1b978ed 100644
      /* At most 4 (a mid-range phone's 2 fast cores and some of its slow ones, the rest left to the display, sound
       * and the system), and only as many as the level asks for. */
      else threads = SDL_min(SDL_GetNumLogicalCPUCores() - 1, 4);
+@@ -284,7 +301,7 @@ void strips_frame(Uint64 idle_ns, int behind) {
+     int busy = span && idle < span ? (int)(100 - idle * 100 / span) : 0;
+     int was_late = late;
+     since = t, idle = 0, frames = 0, late = 0;
+-    if (span >= (Uint64)ADAPT_FRAMES * 2 * SDL_NS_PER_SECOND / 60) return;
++    if (!rt_paced && span >= (Uint64)ADAPT_FRAMES * 2 * SDL_NS_PER_SECOND / 60) return; /* paced: such a frame is only slow */
+     if (++windows_since_drop == DROP_RECENT) calm_need = CALM_MIN; /* the level taken held */
+     if (was_late || busy > BUSY_HIGH) {
+         calm = 0;
 diff --git a/runtime/thread.c b/runtime/thread.c
 index df582e2..bf1a696 100644
 --- a/runtime/thread.c
@@ -624,20 +899,28 @@ index df582e2..bf1a696 100644
      for (int i = 0; i < MAX_THREADS; i++) {
          RtThread *t = threads[i];
 diff --git a/runtime/video.c b/runtime/video.c
-index ce36efb..ed048a0 100644
+index ce36efb..b72362b 100644
 --- a/runtime/video.c
 +++ b/runtime/video.c
-@@ -12,6 +12,9 @@
+@@ -12,6 +12,12 @@
  #include "strips.h"
  #include "video.h"
  #include "widescreen.h"
++#ifdef __ARM_NEON
++#include <arm_neon.h>
++#endif
 +#ifdef __vita__
 +#include "vita.h"
 +#endif
  
  #define PAGE 0x4000u
  #define PAGE_SHIFT 14
-@@ -316,8 +319,12 @@ static int render_check, render_profile;
+@@ -312,12 +318,17 @@ static int present_hd_on;
+ 
+ /* EGG_RENDER_CHECK=1: every line drawn twice and compared (draw_engine_line); EGG_RENDER_PROFILE=1: the time spent in
+  * the renderer's parts, logged every 60 frames. Read at video_reset. */
++static int mix_fast_on; /* mix_fast.h */
+ static int render_check, render_profile;
  static int engines_apart; /* the engines draw this frame's lines at once (video_render_line) */
  enum { PROF_BG, PROF_OBJS, PROF_MIX, PROF_LINE_A, PROF_LINE_B, PROF_FRAME_START, PROF_COUNT };
  static uint64_t prof_by[2][PROF_COUNT]; /* by thread: the game's, the side thread's (strips_side) */
@@ -650,17 +933,115 @@ index ce36efb..ed048a0 100644
  #define PROF(i, stmt)                                                                                             \
      do {                                                                                                          \
          if (render_profile) {                                                                                     \
-@@ -407,6 +414,9 @@ void video_reset(void) {
+@@ -406,7 +417,11 @@ void video_reset(void) {
+     }
      if (!present_lock) present_lock = SDL_CreateMutex();
      if (!present_cond) present_cond = SDL_CreateCondition();
++    mix_fast_on = !SDL_getenv("EGG_SLOW_MIX");
      render_check = SDL_getenv("EGG_RENDER_CHECK") != NULL, render_profile = SDL_getenv("EGG_RENDER_PROFILE") != NULL;
 +#ifdef __vita__
-+    render_profile = vita_opt.profile;
++    render_profile = vita_opt.profile, render_check = vita_opt.check, mix_fast_on = vita_opt.fast_mix;
 +#endif
      video_vramcnt_written();
  }
  
-@@ -5246,7 +5256,9 @@ static int frame_skipped(void) {
+@@ -492,6 +507,27 @@ static void bg_text_cols_ref(const Engine *e, int bg, int y, uint32_t dispcnt, u
+     }
+ }
+ 
++/* A 16-colour tile's row (its four bytes) over out's eight pixels, with its palette's 32 bytes. */
++static inline void tile_row(uint16_t *out, const uint8_t *pal, uint32_t row, int flip) {
++#ifdef __ARM_NEON
++    uint8x8_t b = vcreate_u8(row), ix = vzip_u8(vand_u8(b, vdup_n_u8(15)), vshr_n_u8(b, 4)).val[0];
++    if (flip) ix = vrev64_u8(ix);
++    uint8x16x2_t p = vld2q_u8(pal); /* the colours' low bytes, their high ones */
++    uint8x8x2_t pl = {{vget_low_u8(p.val[0]), vget_high_u8(p.val[0])}}, ph = {{vget_low_u8(p.val[1]), vget_high_u8(p.val[1])}};
++    uint16x8_t c = vorrq_u16(vmovl_u8(vtbl2_u8(pl, ix)), vshll_n_u8(vtbl2_u8(ph, ix), 8));
++    uint16x8_t shown = vmovl_u8(vtst_u8(ix, ix)); /* 0xFF where there is a pixel */
++    shown = vorrq_u16(shown, vshlq_n_u16(shown, 8));
++    vst1q_u16(out, vbslq_u16(shown, vorrq_u16(c, vdupq_n_u16(OPAQUE)), vld1q_u16(out)));
++#else
++    for (int i = 0; i < 8; i++, row >>= 4) {
++        uint32_t idx = row & 15;
++        uint16_t c;
++        memcpy(&c, pal + idx * 2, 2);
++        if (idx) out[flip ? 7 - i : i] = c | OPAQUE;
++    }
++#endif
++}
++
+ static void bg_cols(const Engine *e, int bg, int y, uint32_t dispcnt, uint16_t cnt, uint32_t hofs, uint32_t vofs,
+                     int x0, int x1, uint16_t *out, HdLine *hd, int worker) {
+     int m = e->margin;
+@@ -520,6 +556,20 @@ static void bg_cols(const Engine *e, int bg, int y, uint32_t dispcnt, uint16_t c
+         uint32_t tile = ent & 0x3FF, hflip = (ent & 0x400) ? 7 : 0, py = (yy & 7) ^ ((ent & 0x800) ? 7 : 0);
+         uint32_t pal = ent >> 12, addr = (chr + tile * unit + py * (bpp8 ? 8 : 4)) & e->bg_mask;
+         const uint8_t *page = e->bg[addr >> PAGE_SHIFT], *bytes = page ? page + (addr & (PAGE - 1)) : zero_row;
++        if (mix_fast_on && !hd) { /* see mix_fast.h */
++            uint32_t lo, hi = 0;
++            memcpy(&lo, bytes, 4);
++            if (bpp8) memcpy(&hi, bytes + 4, 4);
++            if (!(lo | hi)) { /* a transparent row */
++                x += run;
++                continue;
++            }
++            if (run == 8 && !bpp8) {
++                tile_row(&out[x + m], &rt_palette[(e->pal + pal * 32) & 0x7E0], lo, hflip != 0);
++                x += 8;
++                continue;
++            }
++        }
+         uint32_t hd_t = 0;
+         int hd_known = 0;
+         for (int i = 0; i < run; i++, x++) {
+@@ -3655,7 +3705,9 @@ typedef struct MixCtx {
+     MixAcc *acc; /* by chunk */
+ } MixCtx;
+ 
+-static void mix_strip(void *ctx, int worker, int chunk, int x0, int x1) {
++#include "mix_fast.h"
++
++static void mix_slow(void *ctx, int worker, int chunk, int x0, int x1) {
+     (void)worker;
+     const MixCtx *c = ctx;
+     MixAcc *acc = &c->acc[chunk];
+@@ -5075,7 +5127,7 @@ static int snap_diff(const RenderSnap *ref, const Engine *e, int y, char *what,
+     snap_save(&now, e, y);
+     int w = SCREEN_W + 2 * e->margin, on = y >= 0 && y < SCREEN_H;
+ #define DIFF_ROW(name, arr, fmt)                                                                                  \
+-    for (int x = 0; x < w; x++)                                                                                   \
++    for (int x = SDL_max(e->draw_x0 + e->margin, 0); x < SDL_min(w, e->draw_x1 + e->margin); x++)                                                                                   \
+         if (now.arr[x] != ref->arr[x]) {                                                                          \
+             SDL_snprintf(what, n, name " col %d: ref " fmt " new " fmt, x, ref->arr[x], now.arr[x]);             \
+             return 1;                                                                                             \
+@@ -5083,7 +5135,7 @@ static int snap_diff(const RenderSnap *ref, const Engine *e, int y, char *what,
+     DIFF_ROW("frame", frame, "%08x")
+     if (ref->has_party) DIFF_ROW("party", party, "%08x")
+     if (ref->has_still) DIFF_ROW("still", still, "%08x")
+-    for (int x = 0; x < w; x++) {
++    for (int x = SDL_max(e->draw_x0 + e->margin, 0); x < SDL_min(w, e->draw_x1 + e->margin); x++) {
+         const char *b = hd_differs(&now.hd_frame[x], &ref->hd_frame[x])                ? "hd_frame"
+                         : ref->has_party && hd_differs(&now.hd_party[x], &ref->hd_party[x]) ? "hd_party"
+                         : ref->has_still && hd_differs(&now.hd_still[x], &ref->hd_still[x]) ? "hd_still"
+@@ -5104,11 +5156,13 @@ static int snap_diff(const RenderSnap *ref, const Engine *e, int y, char *what,
+             SDL_snprintf(what, n, "marker_now row");
+             return 1;
+         }
++        int bx = SDL_max(e->draw_x0, 0), bn = SDL_min(e->draw_x1, SCREEN_W) - bx; /* the rest is not drawn (bottom_rows) */
++#define BT(a) memcmp(&now.a[bx], &ref->a[bx], (size_t)bn * sizeof now.a[0])
+         if ((!ref->own || e->track_top) &&
+-            (memcmp(now.bt_color, ref->bt_color, sizeof now.bt_color) || memcmp(now.bt_layer, ref->bt_layer, sizeof now.bt_layer) ||
+-             memcmp(now.bt_under_color, ref->bt_under_color, sizeof now.bt_under_color) ||
+-             memcmp(now.bt_under_layer, ref->bt_under_layer, sizeof now.bt_under_layer) ||
+-             memcmp(now.bt_rgba, ref->bt_rgba, sizeof now.bt_rgba))) {
++            (BT(bt_color) || BT(bt_layer) ||
++             BT(bt_under_color) ||
++             BT(bt_under_layer) ||
++             BT(bt_rgba))) {
+             SDL_snprintf(what, n, "bottom_top row");
+             return 1;
+         }
+@@ -5246,7 +5300,9 @@ static int frame_skipped(void) {
  }
  
  static void side_line(void *ctx) {
@@ -670,3 +1051,15 @@ index ce36efb..ed048a0 100644
      draw_engine_rows(&engines[1], *(const int *)ctx);
  }
  
+@@ -5344,9 +5400,10 @@ void video_end_frame(void) {
+         if (render_profile) {
+             double us = 1e6 / (double)SDL_GetPerformanceFrequency();
+             for (int k = 0; k < PROF_COUNT; k++) prof_by[0][k] += prof_by[1][k]; /* both threads' time */
+-            rt_log("render profile: us/s bg %d objs %d mix %d lineA %d lineB %d framestart %d", (int)(prof[PROF_BG] * us),
++            rt_log("render profile: us in 60 frames: bg %d objs %d mix %d lineA %d lineB %d framestart %d", (int)(prof[PROF_BG] * us),
+                    (int)(prof[PROF_OBJS] * us), (int)(prof[PROF_MIX] * us), (int)(prof[PROF_LINE_A] * us),
+                    (int)(prof[PROF_LINE_B] * us), (int)(prof[PROF_FRAME_START] * us));
++            rt_log("mix: %u pixels fast, %u slow a frame", mix_fast_px / 60, mix_slow_px / 60), mix_fast_px = mix_slow_px = 0;
+             SDL_memset(prof_by, 0, sizeof prof_by);
+         }
+     }

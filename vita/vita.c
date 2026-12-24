@@ -20,21 +20,24 @@ unsigned int _newlib_heap_size_user = 176u << 20;
 unsigned int sceUserMainThreadStackSize = 2u << 20;
 unsigned int _sceUserMainThreadStackSize = 2u << 20;
 
-VitaOptions vita_opt = {5, 1, 1, 3};
+VitaOptions vita_opt = {.fast_halt = 1, .fast_mix = 1, .game_rate = 50, .log_fps = 5, .profile = 1, .threads = 3};
 static int core3; /* CapUnlocker gives the program the fourth core */
 
 /* ---- options ---- */
 
 static const struct { const char *key; int *value; int lo, hi; const char *what; } options[] = {
+    {"check", &vita_opt.check, 0, 1, "draw every line twice and compare with the reference (very slow, for tests)"},
+    {"fast_halt", &vita_opt.fast_halt, 0, 1, "do not wait for the clock inside a frame"},
+    {"fast_mix", &vita_opt.fast_mix, 0, 1, "mix the layers' pixels eight at a time (NEON)"},
+    {"game_rate", &vita_opt.game_rate, 5, 100, "the console's clock while the game's code runs, percent of real time"},
     {"log_fps", &vita_opt.log_fps, 0, 60, "seconds between performance lines in ct.log, 0 none"},
     {"profile", &vita_opt.profile, 0, 1, "time the renderer's parts too"},
-    {"fast_halt", &vita_opt.fast_halt, 0, 1, "do not wait for the clock inside a frame"},
     {"threads", &vita_opt.threads, 1, 4, "threads that draw"},
 };
 
 static void options_load(void) {
-    char text[1024];
-    int n = 0;
+    char text[2048];
+    int n = 0, missing = 0;
     SceUID f = sceIoOpen(VITA_DATA_DIR "vita.ini", SCE_O_RDONLY, 0);
     if (f >= 0) {
         n = sceIoRead(f, text, sizeof text - 1);
@@ -43,13 +46,16 @@ static void options_load(void) {
     text[n > 0 ? n : 0] = 0;
     for (size_t i = 0; i < sizeof options / sizeof *options; i++) {
         size_t len = strlen(options[i].key);
+        int seen = 0;
         for (char *p = text; (p = strstr(p, options[i].key)); p += len) {
             if ((p != text && p[-1] != '\n') || p[len] != '=') continue;
             int v = atoi(p + len + 1);
             *options[i].value = v < options[i].lo ? options[i].lo : v > options[i].hi ? options[i].hi : v;
+            seen = 1;
         }
+        missing += !seen;
     }
-    if (n > 0) return;
+    if (!missing) return; /* else written again, with the options an earlier version did not have */
     f = sceIoOpen(VITA_DATA_DIR "vita.ini", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
     if (f < 0) return;
     for (size_t i = 0; i < sizeof options / sizeof *options; i++) {

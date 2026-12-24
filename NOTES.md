@@ -35,3 +35,23 @@ that comes to the same place with the same registers, and reading the line count
 
 - See it start on the console, and its first `ct.log`: the time of each part of the drawing.
 - The drawing is all in software: 4.1 ms a frame on a PC in the first room. It will be the slow part.
+
+## 00.02
+
+What the first console log (00.01) showed: about 9 fps in the logos, and a crash as the intro movie started.
+
+- **Crash**: the movie decoder is one function that calls itself about a thousand deep; at `-O2` each call took 2480
+  bytes of stack (the 3 MB of the game's main thread ran out), at `-O1` 28. Those two files are compiled at `-O1`.
+- **Mixing the layers** took 68 ms of each frame (some 260 cycles a pixel). `mix_fast.h` cuts a line where something
+  changes along it (windows, margins, the room's ends) and does each segment eight pixels at a time (GCC vectors, NEON
+  on the Vita, SSE on the PC); what is out of the ordinary still goes pixel by pixel. PC, one thread: 134 -> 32 ms
+  every 60 frames. `fast_mix=0` in `vita.ini` turns it off.
+- **Backgrounds**: a 16-colour tile's row is one table lookup (`vtbl`); empty rows are skipped.
+- Compared with the reference renderer (`EGG_RENDER_CHECK=1`, or `check=1` in `vita.ini`): 9.9 million lines (logos,
+  movie, title, menus, world map intro, first room with a text box), no difference. No battle checked yet. The NEON
+  parts were compared with the scalar ones under qemu-arm.
+- **Frame skip** (Auto) never started, as the lateness was reset before it was read. Fixed.
+- The renderer's helper threads never went over two while a frame took more than 33 ms. Fixed.
+- **Log**: `frame:` gives where each frame's time goes (draw, end, wait, game). In 00.01 about 50 of the 110 ms were in
+  none of the renderer's timers.
+- `game_rate` in `vita.ini`: how fast the console's clock runs while the game's code does (50 % of real time).
