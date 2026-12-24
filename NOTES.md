@@ -84,3 +84,21 @@ What the first console log (00.01) showed: about 9 fps in the logos, and a crash
 - `profile` times one frame in fifteen: timing them all cost milliseconds.
 - Checked against the reference renderer: 5.7 million lines (boot, movie, title, menus, world map, forest, a battle),
   no difference. Cheats tried in a battle on the PC.
+
+## 00.05
+
+00.04 on the console: menus 57-60 fps, map and rooms 33-38 (one picture in three drawn). There a frame took 15-20 ms of
+the game thread and a drawn one 25 ms more, with the game waiting for it.
+
+- **Drawn beside the game** (`beside`): in the field, the map and battles a finished frame's registers, palette,
+  sprites and the VRAM pages written since the last copy are kept, and two threads (cores 1 and 3) draw it in five
+  pieces while the game goes on; the frames made meanwhile are not drawn. Menus are still drawn in their time.
+- **Sound**: the mixer in integers (it was the dearest thing on the game thread). Differs from the original's by 0.05 %
+  of full scale at most.
+- The empty 3D picture is no longer cleared every frame (400 KB of writes); interrupt handlers are looked up once;
+  the 128 sprites are listed by line once a frame.
+- No pixel goes the slow way any more in the scenes tried.
+- Checked: 11,000 frames drawn in pieces and whole (map, forest, battle, room), equal.
+- **Steam text**: `resources.bin` of the player's Steam copy is found beside the ROM, and its languages (Spanish
+  among them) are listed in Settings > Language. Not tried yet for want of the file.
+- Log: `beside the game:` and `display:`.

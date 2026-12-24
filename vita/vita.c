@@ -20,12 +20,13 @@ unsigned int _newlib_heap_size_user = 176u << 20;
 unsigned int sceUserMainThreadStackSize = 2u << 20;
 unsigned int _sceUserMainThreadStackSize = 2u << 20;
 
-VitaOptions vita_opt = {.fast_halt = 1, .fast_mix = 1, .frame_draw = 1, .game_rate = 50, .log_fps = 5, .profile = 1, .threads = 3};
+VitaOptions vita_opt = {.beside = 1, .fast_halt = 1, .fast_mix = 1, .frame_draw = 1, .game_rate = 50, .log_fps = 5, .profile = 1, .threads = 3};
 static int core3; /* CapUnlocker gives the program the fourth core */
 
 /* ---- options ---- */
 
 static const struct { const char *key; int *value; int lo, hi; const char *what; } options[] = {
+    {"beside", &vita_opt.beside, 0, 1, "draw the field, map and battles beside the game, on cores 1 and 3"},
     {"check", &vita_opt.check, 0, 1, "draw every line twice and compare with the reference (very slow, for tests)"},
     {"fast_halt", &vita_opt.fast_halt, 0, 1, "do not wait for the clock inside a frame"},
     {"fast_mix", &vita_opt.fast_mix, 0, 1, "mix the layers' pixels eight at a time (NEON)"},
@@ -86,7 +87,7 @@ void vita_start(void) {
 
 void vita_thread_setup(const char *what) {
     static const struct { const char *what; int core, priority; } layout[] = {
-        {"game", 0, 100}, {"side", 1, 110}, {"strip 2", 3, 120}, {"strip 3", 2, 170}, {"display", 2, 110}, {"ticker", 2, 80}, {"audio", 2, 70},
+        {"game", 0, 100}, {"side", 1, 110}, {"strip 2", 3, 120}, {"draw 1", 1, 105}, {"draw 2", 3, 105}, {"strip 3", 2, 170}, {"display", 2, 110}, {"ticker", 2, 80}, {"audio", 2, 70},
     };
     for (size_t i = 0; i < sizeof layout / sizeof *layout; i++) {
         if (strcmp(layout[i].what, what)) continue;
