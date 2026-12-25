@@ -186,3 +186,13 @@ the game thread and a drawn one 25 ms more, with the game waiting for it.
 - `box_waves_find` (10 ms where the HDMA sways a layer) is only asked when its answer is used, with the zoom out or the camera's glide.
 - The GPU's copy of the VRAM counts changes by 512 bytes, not 16 KB: an animated tile renewed some 2,700 tiles a picture.
 - Shaders left by earlier versions are removed once the present ones are there.
+
+## 00.18
+
+- 00.17 on the console: 82 of 142 five-second stretches at 55 pictures a second or more, the mean 50.8 (37.8 before). What is left is mostly where scenes change.
+- A fade (master brightness, the same on every line) is the GPU's too: the tables from 5 bits to 8 that its colours go through take it in (`GpuSet.fade`); what the CPU draws of such a line is brightened as it is copied.
+- The rhythm is looked at three times a second, not once: a scene's change left it at 1 of 2 for two seconds or more after.
+- The resume point (25 ms on the game's thread, once a minute) waits for a dark screen, five minutes at most.
+- The warp (45 ms a picture, whole on one thread): its sprites' columns were stretched with a division for each (the A9 has none) and whole `ObjLine`s copied; a table now, by lane, so it is drawn in four bands as well. Affine BGs look a tile up once for the pixels in a row on it ("affine check" compares 40 lines of random registers a frame). `MIi_CpuClear16` in C.
+- Shaders live in ux0:data/ct/shaders/; those of 00.17 are moved there.
+- Still slow, not understood: before the warp, some 12 ms of `framestart` with the room swayed by the HDMA (150 pieces a picture).

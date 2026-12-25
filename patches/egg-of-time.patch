@@ -642,10 +642,10 @@ index 0000000..1b5f457
 +#endif
 diff --git a/runtime/gpu_lines.h b/runtime/gpu_lines.h
 new file mode 100644
-index 0000000..1773cdb
+index 0000000..5b4ab81
 --- /dev/null
 +++ b/runtime/gpu_lines.h
-@@ -0,0 +1,361 @@
+@@ -0,0 +1,370 @@
 +/* The top screen drawn by the GPU (included by video.c, after mix_fast.h).
 + *
 + * The threads that draw a frame beside the game (bands_start) no longer fetch its BGs' pixels nor mix them: they say,
@@ -711,10 +711,15 @@ index 0000000..1773cdb
 +        if (abg[i] == page) for (int k = 0; k < GPU_SETS; k++) gpu_dirty[k][i] = 1;
 +}
 +
-+static void gpu_add_rect(const Engine *e, int y, int x0, int x1) { /* buffer columns of frame[0]'s row y */
++static void gpu_add_rect(const Engine *e, int y, int x0, int x1, int fade) { /* buffer columns of frame[0]'s row y; fade: its brightness is still to come */
 +    GpuSet *s = gpu_set;
 +    int b = e->lane - 2, n = s->rects[b];
-+    memcpy(&s->cpu[y * GPU_W + x0], &frame[0][y * VIDEO_LINE_MAX + x0], (size_t)(x1 - x0) * 4);
++    if (fade & 31) {
++        uint32_t px[GPU_W];
++        const int f = SDL_min(fade & 31, 16);
++        for (int x = x0; x < x1; x++) px[x - x0] = master_bright(frame[0][y * VIDEO_LINE_MAX + x], f, fade >> 14);
++        memcpy(&s->cpu[y * GPU_W + x0], px, (size_t)(x1 - x0) * 4);
++    } else memcpy(&s->cpu[y * GPU_W + x0], &frame[0][y * VIDEO_LINE_MAX + x0], (size_t)(x1 - x0) * 4);
 +    gpu_cpu_px += (unsigned)(x1 - x0);
 +    for (int k = n - 1; k >= 0 && k >= n - 8; k--) {
 +        GpuRect *r = &s->rect[b][k];
@@ -780,10 +785,14 @@ index 0000000..1773cdb
 +
 +void gpu_textures(GpuSet *s, const uint8_t *curve) {
 +    for (int i = 0; i < 256; i++) s->curve[i] = curve[i];
-+    for (int i = 0; i < 32; i++) s->curve[256 + i] = curve[i << 3 | i >> 2];
++    uint8_t five[32]; /* 5 bits as they are shown: 8, the frame's brightness, the curve */
++    for (int i = 0; i < 32; i++) {
++        const uint32_t v = (uint32_t)(i << 3 | i >> 2);
++        five[i] = s->curve[256 + i] = curve[s->fade ? master_bright(v, SDL_min(s->fade & 31, 16), s->fade >> 14) & 0xFF : v];
++    }
 +    for (int i = 0; i < 256; i++) {
 +        uint32_t c = s->colors[i], r = c & 31, g = c >> 8 & 31, b = c >> 16 & 31;
-+        s->pal[i] = c, s->pal[256 + i] = curve[r << 3 | r >> 2] | (uint32_t)curve[g << 3 | g >> 2] << 8 | (uint32_t)curve[b << 3 | b >> 2] << 16;
++        s->pal[i] = c, s->pal[256 + i] = five[r] | (uint32_t)five[g] << 8 | (uint32_t)five[b] << 16;
 +    }
 +    s->drawn = 0;
 +    for (int b = 0; b < GPU_LISTS; b++) for (int i = 0; i < s->n[b]; i++) {
@@ -861,7 +870,7 @@ index 0000000..1773cdb
 +    if (hd_on || e->rows || e->party || e->sliding || e->clouds || e->still_bgs || e->sel_shift || e->ring || e->rays || e->radial_bgs || e->radial_kept ||
 +        e->zoom_bgs || e->omen || e->screen_bgs || e->edge_bgs || e->bars || e->track_top || e->short_rows || e->free_bgs || e->band_rows) return 0;
 +    if (((dispcnt >> 16) & 3) != 1 || (dispcnt & 0x80) || (dispcnt & 0x108) == 0x108) return 0;
-+    if ((reg16(e, 0x6C) & 31) && (reg16(e, 0x6C) >> 14)) return 0; /* a fade */
++    if ((reg16(e, 0x6C) & 31) && (reg16(e, 0x6C) >> 14) && reg16(e, 0x6C) != gpu_set->fade) return 0; /* a fade, not the whole frame's */
 +    uint32_t mode = dispcnt & 7, wins = dispcnt & 0x6000, in = (uint32_t)reg16(e, 0x48) | reg16(e, 0x48) >> 8;
 +    for (int bg = 0; bg < 4; bg++) {
 +        if (!enabled[bg]) continue;
@@ -995,7 +1004,7 @@ index 0000000..1773cdb
 +                }
 +            }
 +            gpu_add_quad(e, y, &p);
-+            if (cpu_from >= 0) gpu_add_rect(e, y, cpu_from, a), cpu_from = -1;
++            if (cpu_from >= 0) gpu_add_rect(e, y, cpu_from, a, gpu_set->fade), cpu_from = -1;
 +        } else {
 +            gpu_fetch(e, q, bgline, a, b);
 +            int done = 0;
@@ -1005,14 +1014,14 @@ index 0000000..1773cdb
 +        }
 +        a = b;
 +    }
-+    if (cpu_from >= 0) gpu_add_rect(e, y, cpu_from, x1);
++    if (cpu_from >= 0) gpu_add_rect(e, y, cpu_from, x1, gpu_set->fade);
 +}
 diff --git a/runtime/gpu_set.h b/runtime/gpu_set.h
 new file mode 100644
-index 0000000..228d963
+index 0000000..0ae4d8c
 --- /dev/null
 +++ b/runtime/gpu_set.h
-@@ -0,0 +1,44 @@
+@@ -0,0 +1,45 @@
 +/* What a frame is for the GPU (gpu_lines.h fills it; gpu_check.c and the Vita's gpu.c draw it). */
 +#pragma once
 +#include <stddef.h>
@@ -1044,6 +1053,7 @@ index 0000000..228d963
 +    /* What bgs is made from. */
 +    uint8_t *vram;            /* 512 KB, by BG address */
 +    uint32_t colors[256];
++    uint16_t fade;            /* the master brightness of the whole frame (0x0400006C), 0 none */
 +    uint32_t part[1024];      /* by 512 bytes of vram: how many times it has changed */
 +    uint32_t (*tile)[64 * 64]; /* by slot: what each tile was drawn from, 0 not drawn */
 +    uint32_t slot_key[GPU_SLOTS], slot_used[GPU_SLOTS], uses; /* key: l's map and tiles, and 1 << 31 */
@@ -1458,7 +1468,7 @@ index d33d22b..021cbd7 100644
      rt_state_wait_written(3000); /* a save state being written is finished first */
      if (SDL_GetAtomicInt(&game_finished) || rt_stop_game(1000)) SDL_Quit();
 diff --git a/runtime/memory.c b/runtime/memory.c
-index 5c3e701..c57f71b 100644
+index 5c3e701..735d28e 100644
 --- a/runtime/memory.c
 +++ b/runtime/memory.c
 @@ -1,5 +1,10 @@
@@ -1498,7 +1508,7 @@ index 5c3e701..c57f71b 100644
      if ((a >> 24) == 0x04) io_write(a, v, 2);
  }
  void rt_w8_slow(uint32_t a, uint32_t v) {
-@@ -85,6 +99,155 @@ void rt_w8_slow(uint32_t a, uint32_t v) {
+@@ -85,6 +99,166 @@ void rt_w8_slow(uint32_t a, uint32_t v) {
      if (region == 0x04) io_write(a, v, 1);
  }
  
@@ -1598,6 +1608,17 @@ index 5c3e701..c57f71b 100644
 +    if (native_check()) { native_compare(cpu, "main", addr, dst, n); return; }
 +    R[1] = dst + n;
 +}
++void rt_sdk_fill16(CPU *cpu) { /* r0 the value, r1 where, r2 bytes: halfwords, up to the last begun */
++    uint32_t v = R[0] & 0xFFFF, dst = R[1];
++    int32_t n = (int32_t)R[2];
++    if (n <= 0 || (dst & 1) || (dst >> 24) == 4) { rt_call_wrapped(cpu, "main", 0x02009794u); return; }
++    uint32_t bytes = ((uint32_t)n + 1) & ~1u, done = 0;
++    if (dst & 2) rt_w16(dst, v), done = 2;
++    if (bytes - done >= 4) mem_fill(dst + done, v | v << 16, (bytes - done) & ~3u), done += (bytes - done) & ~3u;
++    if (done < bytes) rt_w16(dst + done, v);
++    if (native_check()) { native_compare(cpu, "main", 0x02009794u, dst, bytes); return; }
++    R[3] = bytes;
++}
 +void rt_sdk_fill32(CPU *cpu) { sdk_fill(cpu, 0x020097c8u); }
 +void rt_sdk_fill_fast(CPU *cpu) { sdk_fill(cpu, 0x020097f4u); }
 +
@@ -1654,7 +1675,7 @@ index 5c3e701..c57f71b 100644
  void memory_power_on(void) {
      memset(rt_main_ram, 0, sizeof rt_main_ram);
      memset(rt_dtcm, 0, sizeof rt_dtcm);
-@@ -94,6 +257,7 @@ void memory_power_on(void) {
+@@ -94,6 +268,7 @@ void memory_power_on(void) {
      memset(rt_palette, 0, sizeof rt_palette);
      memset(rt_oam, 0, sizeof rt_oam);
      memset(rt_vram, 0, sizeof rt_vram);
@@ -2019,6 +2040,24 @@ index 0000000..6fe4f81
 +    if (slow_from >= 0) mix_slow(ctx, worker, chunk, slow_from, x1);
 +    if (render_profile) mix_fast_px += fast, mix_slow_px += (uint32_t)(x1 - x0) - fast; /* several threads add: about right */
 +}
+diff --git a/runtime/resume.c b/runtime/resume.c
+index 2007524..95b1a29 100644
+--- a/runtime/resume.c
++++ b/runtime/resume.c
+@@ -149,7 +149,12 @@ void resume_tick(void) {
+         return;
+     }
+ #ifndef __ANDROID__ /* the PC: a minute of play, outside System Settings (Android: on leaving the app) */
+-    if (rt_frame_count - written_at_frame >= RESUME_EVERY_FRAMES && !sysmenu_is_open()) {
++    /* Taken at once it is a jolt on a slow host (25 ms on the Vita): it waits for a moment the screen is dark, five
++     * minutes at most. */
++    const uint64_t since = rt_frame_count - written_at_frame;
++    const uint16_t bright = io_get16(0x6C);
++    const int dark = (bright & 31) >= 15 || (io_get32(0) & 0x80);
++    if (since >= RESUME_EVERY_FRAMES && (dark || !rt_paced || since >= 5 * RESUME_EVERY_FRAMES) && !sysmenu_is_open()) {
+         resume_write();
+         written_at_frame = rt_frame_count;
+     }
 diff --git a/runtime/resume_files.c b/runtime/resume_files.c
 index e6ce201..ffd4650 100644
 --- a/runtime/resume_files.c
@@ -3346,7 +3385,7 @@ index 99ef080..df3c0ba 100644
  /* Tests: the rows' scroll (layer rows), and the row whose choice list is open (-1: none). */
  float tmenu_offset(void);
 diff --git a/runtime/video.c b/runtime/video.c
-index ce36efb..50e594e 100644
+index ce36efb..8a401af 100644
 --- a/runtime/video.c
 +++ b/runtime/video.c
 @@ -10,8 +10,16 @@
@@ -3608,7 +3647,52 @@ index ce36efb..50e594e 100644
      const uint16_t *f = e->frame_bg[bg];
      int m = e->margin, right = m + SCREEN_W;
      if (!((e->mirror_bg | e->overlay_bgs) >> bg & 1) || (e->frame_solid >> bg & 1)) return 0;
-@@ -1343,7 +1417,7 @@ static const uint8_t obj_h[3][4] = {{8, 16, 32, 64}, {8, 8, 16, 32}, {16, 32, 32
+@@ -1270,6 +1344,7 @@ static void bg_text_ref(Engine *e, int bg, int y, uint32_t dispcnt, uint16_t *ou
+ }
+ 
+ /* Affine-family BGs (affine, extended, large bitmap). kind: 0 affine (8-bit map), 1 extended. */
++static _Thread_local int affine_plain; /* EGG_RENDER_CHECK: pixel by pixel, to compare */
+ static void bg_affine(Engine *e, int bg, uint32_t dispcnt, int large, uint16_t *out) {
+     int i = bg - 2;
+     uint16_t cnt = reg16(e, 0x08 + 2 * bg);
+@@ -1300,6 +1375,36 @@ static void bg_affine(Engine *e, int bg, uint32_t dispcnt, int large, uint16_t *
+     uint32_t bmp = large ? 0 : ((cnt >> 8) & 0x1F) * 0x4000u;
+     int ext = (dispcnt & (1u << 30)) != 0;
+ 
++    if (!bitmap && !affine_plain) { /* maps of tiles: a tile's place looked up once for the pixels in a row on it */
++        const uint32_t cols = w >> 3, colors = e->pal;
++        const uint8_t *tile = NULL;
++        const uint16_t *pal = NULL;
++        static const uint16_t none[256];
++        uint32_t last = ~0u, fx = 0, fy = 0;
++        for (int x = 0; x < SCREEN_W + 2 * m; x++, x0 += pa, y0 += pc) {
++            uint32_t tx = (uint32_t)(x0 >> 8), ty = (uint32_t)(y0 >> 8);
++            if (wrap) tx &= w - 1, ty &= h - 1;
++            else if (tx >= w || ty >= h) continue;
++            const uint32_t at = (ty >> 3) * cols + (tx >> 3);
++            if (at != last) {
++                last = at;
++                uint32_t n, own = 0;
++                if (extended) {
++                    const uint32_t ent = vr16(e->bg, e->bg_mask, scr + at * 2);
++                    n = ent & 0x3FF, own = ent >> 12, fx = ent & 0x400 ? 7 : 0, fy = ent & 0x800 ? 7 : 0;
++                } else n = vr8(e->bg, e->bg_mask, scr + at);
++                const uint32_t off = (chr + n * 64) & e->bg_mask;
++                const uint8_t *page = e->bg[off >> PAGE_SHIFT];
++                tile = page ? page + (off & (PAGE - 1)) : NULL;
++                if (extended && ext) pal = e->bg_ext[bg] ? (const uint16_t *)(const void *)(e->bg_ext[bg] + own * 512) : none;
++                else pal = (const uint16_t *)(const void *)&draw_pal[colors & 0x7FE];
++            }
++            if (!tile) continue;
++            const uint32_t idx = tile[((ty & 7) ^ fy) * 8 + ((tx & 7) ^ fx)];
++            if (idx) out[x] = pal[idx] | OPAQUE;
++        }
++        return;
++    }
+     for (int x = 0; x < SCREEN_W + 2 * m; x++, x0 += pa, y0 += pc) { /* x: buffer column */
+         int32_t tx = x0 >> 8, ty = y0 >> 8;
+         if (wrap) { tx &= (int32_t)w - 1; ty &= (int32_t)h - 1; }
+@@ -1343,7 +1448,7 @@ static const uint8_t obj_h[3][4] = {{8, 16, 32, 64}, {8, 8, 16, 32}, {16, 32, 32
  
  static inline uint16_t oam16(const Engine *e, uint32_t off) {
      uint16_t v;
@@ -3617,7 +3701,7 @@ index ce36efb..50e594e 100644
      return v;
  }
  
-@@ -1389,14 +1463,46 @@ static int panel_has_ui(const Engine *e) {
+@@ -1389,14 +1494,46 @@ static int panel_has_ui(const Engine *e) {
      return !sprite && marker_gap <= MARKER_GAP;
  }
  
@@ -3664,7 +3748,7 @@ index ce36efb..50e594e 100644
          uint16_t a0 = oam16(e, i * 8), a1 = oam16(e, i * 8 + 2), a2 = oam16(e, i * 8 + 4);
          int winsp = ((a0 >> 10) & 3) == 2; /* an OBJ window sprite: see below */
          if (skip_party && e->follows[i] && !winsp) continue;
-@@ -1453,6 +1559,59 @@ static void render_objs_cols(const Engine *e, int y, uint32_t dispcnt, ObjLine *
+@@ -1453,6 +1590,59 @@ static void render_objs_cols(const Engine *e, int y, uint32_t dispcnt, ObjLine *
              pa = (int16_t)oam16(e, g + 6); pb = (int16_t)oam16(e, g + 14);
              pc = (int16_t)oam16(e, g + 22); pd = (int16_t)oam16(e, g + 30);
          }
@@ -3724,7 +3808,7 @@ index ce36efb..50e594e 100644
          for (int lx = SDL_max(0, cx0 - ox), lx1 = SDL_min(bw, cx1 - ox); lx < lx1; lx++) {
              int sx = ox + lx;
              int tx, ty;
-@@ -1522,7 +1681,19 @@ static void render_objs_cols(const Engine *e, int y, uint32_t dispcnt, ObjLine *
+@@ -1522,29 +1712,51 @@ static void render_objs_cols(const Engine *e, int y, uint32_t dispcnt, ObjLine *
  /* The line's sprites, in one go: in chunks, each walking all 128, they cost more than they saved (the J7: 47.6 to
   * 40.8 fps). */
  static void render_objs(const Engine *e, int y, uint32_t dispcnt, ObjLine *ol, int skip_party, int shift, int skip_ui) {
@@ -3744,7 +3828,56 @@ index ce36efb..50e594e 100644
  }
  
  /* Widescreen in the warp: its star is 16 sprites covering the DS screen exactly, so the screen's sprite columns
-@@ -2213,6 +2384,7 @@ static int shape_width(int y) {
+  * are stretched across the margins too (nearest column). */
+ static void stretch_objs(const Engine *e, ObjLine *ol) {
+-    static ObjLine src;
+-    int m = e->margin, width = SCREEN_W + 2 * m;
+-    src = *ol;
+-    for (int x = 0; x < width; x++) {
+-        int s = m + x * SCREEN_W / width;
+-        ol->color[x] = src.color[s];
+-        ol->prio[x] = src.prio[s];
+-        ol->alpha[x] = src.alpha[s];
+-        ol->win[x] = src.win[s];
+-        ol->party[x] = src.party[s];
+-        ol->ui[x] = src.ui[s];
+-        ol->placed[x] = src.placed[s];
+-        ol->under[x] = src.under[s];
+-        ol->under_prio[x] = src.under_prio[s];
+-        ol->hd.src[x] = src.hd.src[s];
+-        ol->hd.pal[x] = src.hd.pal[s];
+-    }
++    /* By lane: a frame's pieces are drawn at once. The columns are worked out once: the Vita's processor has no division. */
++    static struct { int m; uint16_t from[VIDEO_LINE_MAX]; } cols[LANES];
++    const int m = e->margin, width = SCREEN_W + 2 * m;
++    if (!m) return; /* the other screen's engine, once the two have changed places */
++    uint16_t *from = cols[e->lane].from;
++    if (cols[e->lane].m != m) {
++        cols[e->lane].m = m;
++        for (int x = 0; x < width; x++) from[x] = (uint16_t)(x * SCREEN_W / width);
++    }
++#define STRETCH(field) do { \
++        __typeof__(ol->field[0]) was[SCREEN_W]; \
++        memcpy(was, &ol->field[m], sizeof was); \
++        for (int x = 0; x < width; x++) ol->field[x] = was[from[x]]; \
++    } while (0)
++    STRETCH(color);
++    STRETCH(prio);
++    STRETCH(alpha);
++    STRETCH(win);
++    STRETCH(party);
++    STRETCH(ui);
++    STRETCH(placed);
++    if (!hd_on) return; /* the rest is for HD art */
++    STRETCH(under);
++    STRETCH(under_prio);
++    STRETCH(hd.src);
++    STRETCH(hd.pal);
++#undef STRETCH
+ }
+ 
+ /* ---- camera smoothing: the party layer ----
+@@ -2213,6 +2425,7 @@ static int shape_width(int y) {
  /* The lines from the top a box covered on the frame before (BG0/BG1 on a box's map, box_bg; 0: none), and on this
   * one so far. */
  static int top_box_rows, top_box_now;
@@ -3752,7 +3885,7 @@ index ce36efb..50e594e 100644
  enum { EDGE_TOP = 8, EDGE_WIDE = 16 }; /* a cut top: at least EDGE_WIDE columns, over half as wide as EDGE_TOP lines down */
  /* A box at the top (a tech's name, the menu there) has the game blank the windows on its lines: a shape that
   * starts below them more than half as wide as EDGE_TOP lines down (both windows together) was cut there. A rounded
-@@ -3028,7 +3200,8 @@ static void engine_frame_start(Engine *e) {
+@@ -3028,7 +3241,8 @@ static void engine_frame_start(Engine *e) {
              /* Rays and rings keep it: their rows are the screen's own lines (row_line), and the clouds under Lavos's beams over the
               * floating islands (BG2, a 128-line wave) stopped waving beyond the screen whenever a beam showed. */
              e->box_waves = 0;
@@ -3762,7 +3895,7 @@ index ce36efb..50e594e 100644
              e->line_period = e->rows && (!e->band_rows || e->rays || e->ring) ? wave : 0;
              e->mirror_bg = 0;
              for (int bg = 0; bg < 4 && win_ext_on; bg++) e->mirror_bg |= (uint8_t)(picture_256(e, bg, dispcnt) << bg);
-@@ -3237,7 +3410,7 @@ static void fill_bg(Engine *e, int bg, int y, int row, uint32_t dispcnt, uint16_
+@@ -3237,7 +3451,7 @@ static void fill_bg(Engine *e, int bg, int y, int row, uint32_t dispcnt, uint16_
      if (all) e->fill_now |= (uint8_t)(1u << bg);
      if (!(e->fill_bgs >> bg & 1)) return;
      if (!any) {
@@ -3771,7 +3904,7 @@ index ce36efb..50e594e 100644
          int step = row < SCREEN_H / 2 ? 8 : -8;
          for (int k = 1; k <= FILL_TILES && !any; k++) {
              memset(near, 0, sizeof near);
-@@ -3252,8 +3425,8 @@ static void fill_bg(Engine *e, int bg, int y, int row, uint32_t dispcnt, uint16_
+@@ -3252,8 +3466,8 @@ static void fill_bg(Engine *e, int bg, int y, int row, uint32_t dispcnt, uint16_
  }
  
  /* By engine: BLDCNT, BLDALPHA of the room's lines last drawn outside the text box, its blending under the box. */
@@ -3782,7 +3915,7 @@ index ce36efb..50e594e 100644
  
  /* Widescreen: beside the room, the Steam release's edges on the BGs that hold the room's layers (ws_steam_bg), where
   * it has them (se_at): a map entry from the BG's own tiles (animated, HD art), or its own picture in the BG palette.
-@@ -3262,7 +3435,8 @@ static int room_bld_seen[2];
+@@ -3262,7 +3476,8 @@ static int room_bld_seen[2];
   * theirs not even that. The Telepod's room (0x8) has its warp swirl drifting on BG0 under the room; its ring beside
   * the screen, never written by the game, showed through the holes of the Steam release's trees, single pixels
   * moving every 16 rows. A layer repeating in front of them (a fog drifting over a room) goes on. */
@@ -3792,7 +3925,7 @@ index ce36efb..50e594e 100644
  
  /* Each run of the edges' columns mirrors the room's adjacent columns (ping-ponging if the run is wider than the room),
   * so dappled blended layers like tree shadows keep their texture instead of smearing 1-px gaps into horizontal seams;
-@@ -3572,6 +3746,7 @@ static void objline_clear(ObjLine *ol, int width) {
+@@ -3572,6 +3787,7 @@ static void objline_clear(ObjLine *ol, int width) {
      size_t w = (size_t)width;
      memset(ol->color, 0, w * sizeof *ol->color), memset(ol->prio, 0, w), memset(ol->alpha, 0, w), memset(ol->win, 0, w);
      memset(ol->party, 0, w), memset(ol->ui, 0, w), memset(ol->placed, 0, w * sizeof *ol->placed);
@@ -3800,7 +3933,7 @@ index ce36efb..50e594e 100644
      memset(ol->under, 0, w * sizeof *ol->under), memset(ol->under_prio, 0, w);
      memset(ol->hd.src, 0, w * sizeof *ol->hd.src), memset(ol->hd.pal, 0, w);
  }
-@@ -3655,7 +3830,9 @@ typedef struct MixCtx {
+@@ -3655,7 +3871,9 @@ typedef struct MixCtx {
      MixAcc *acc; /* by chunk */
  } MixCtx;
  
@@ -3811,7 +3944,7 @@ index ce36efb..50e594e 100644
      (void)worker;
      const MixCtx *c = ctx;
      MixAcc *acc = &c->acc[chunk];
-@@ -3943,8 +4120,12 @@ static void mix_strip(void *ctx, int worker, int chunk, int x0, int x1) {
+@@ -3943,8 +4161,12 @@ static void mix_strip(void *ctx, int worker, int chunk, int x0, int x1) {
      }
  }
  
@@ -3824,7 +3957,7 @@ index ce36efb..50e594e 100644
      int m = e->margin, width = SCREEN_W + 2 * m;
      int on_screen = y >= 0 && y < SCREEN_H, ly = row_line(e, y); /* the line it is drawn as (its registers) */
      int by = e->band_rows && !e->ring && !e->rays ? ly : y; /* and whose BG rows, for the BGs not the room's (own_bgs: the effect's map) */
-@@ -3985,7 +4166,7 @@ static void render_engine_line(Engine *e, int y, uint32_t *out) {
+@@ -3985,7 +4207,7 @@ static void render_engine_line(Engine *e, int y, uint32_t *out) {
          goto advance;
      }
      if (disp_mode == 2) { /* VRAM display: LCDC bank as a 15-bit bitmap */
@@ -3833,7 +3966,7 @@ index ce36efb..50e594e 100644
          for (int x = 0; x < width; x++) {
              int sx = x - m;
              out[x] = sx < 0 || sx >= SCREEN_W ? 0xFF000000u : to_rgba(vr16(bank, 0x1FFFF, ((uint32_t)ly * 256 + sx) * 2));
-@@ -3999,14 +4180,15 @@ static void render_engine_line(Engine *e, int y, uint32_t *out) {
+@@ -3999,14 +4221,15 @@ static void render_engine_line(Engine *e, int y, uint32_t *out) {
  
      {
          /* By engine: the two draw their lines at once (video_render_line). */
@@ -3857,7 +3990,7 @@ index ce36efb..50e594e 100644
              memset(bgline[bg], 0, (size_t)width * sizeof *bgline[bg]);
              if (hd_on) memset(bghd[bg].src, 0, (size_t)width * sizeof *bghd[bg].src), memset(bghd[bg].pal, 0, (size_t)width);
          }
-@@ -4015,10 +4197,10 @@ static void render_engine_line(Engine *e, int y, uint32_t *out) {
+@@ -4015,10 +4238,10 @@ static void render_engine_line(Engine *e, int y, uint32_t *out) {
          int enabled[4] = {0};
          /* The 3D layer (engine A BG0 in 3D mode): its line in the buffer's columns, scrolled by BG0HOFS, and each
           * pixel's alpha; for the age selector's shifted picture (sel_shift), also drawn with its ring. */
@@ -3872,7 +4005,7 @@ index ce36efb..50e594e 100644
          int is3d = e->id == 0 && (dispcnt & 0x108) == 0x108 && mode != 6;
          if (is3d) {
              const uint32_t *g = gx_line(ly);
-@@ -4064,30 +4246,40 @@ static void render_engine_line(Engine *e, int y, uint32_t *out) {
+@@ -4064,30 +4287,40 @@ static void render_engine_line(Engine *e, int y, uint32_t *out) {
              if (bend >= 0 && (own_bgs >> bg & 1) && p)
                  row[bg] = bend ? y - (gy - beyond_last + p - 1) / p * p : y + (beyond_first - gy + p - 1) / p * p;
              if (mode == 6 && e->id == 0) {
@@ -3920,7 +4053,7 @@ index ce36efb..50e594e 100644
          for (int bg = 0; bg < 2; bg++) {
              if (!(e->sliding || e->rows) || !enabled[bg] || !margin_bg(e, bg)) continue;
              const uint16_t *f = e->frame_bg[bg], *scroll = room_scroll(e, bg, y);
-@@ -4103,7 +4295,8 @@ static void render_engine_line(Engine *e, int y, uint32_t *out) {
+@@ -4103,7 +4336,8 @@ static void render_engine_line(Engine *e, int y, uint32_t *out) {
          /* A box's BG kept as the frame started is a one-tile overlay there (frame_solid: the blue of the pendant's glow
           * over the Zeal palace's Mammon Machine room, BG0) as on the room's lines: not hidden beside the room. */
          int margin_bgs = (margin_bg(e, 0) ? 1 : 0) | (margin_bg(e, 1) ? 2 : 0);
@@ -3930,7 +4063,7 @@ index ce36efb..50e594e 100644
          if (enabled[1]) grate_line(e, y, bgline[1], hd_on ? &bghd[1] : NULL);
          for (int bg = 0; bg < 2; bg++) { /* the margins: the layer's own line there, the frame's layer with the room's edges on it */
              if (!(box >> bg & 1)) continue;
-@@ -4227,7 +4420,7 @@ static void render_engine_line(Engine *e, int y, uint32_t *out) {
+@@ -4227,7 +4461,7 @@ static void render_engine_line(Engine *e, int y, uint32_t *out) {
               * WIN0 from the monitors down to her blended over the room, was cut at the box's last line. */
              if (win_ext_on) w0h = (uint16_t)win_lines[wy], w1h = (uint16_t)(win_lines[wy] >> 16);
              if (ws_sun_shrine()) for (int k = 0; k < 2; k++) bld[k][0] = e->frame_bld[0], bld[k][1] = e->frame_bld[1];
@@ -3939,7 +4072,7 @@ index ce36efb..50e594e 100644
              in_w0y = win0 && in_win_v(wy, w0v), in_w1y = win1 && in_win_v(wy, w1v);
              ext = m && win_ext_on && win_lines[wy] == ((uint32_t)w1h << 16 | w0h);
              ext0 = ext ? win_ext[wy][0] : NULL, ext1 = ext ? win_ext[wy][1] : NULL;
-@@ -4241,7 +4434,7 @@ static void render_engine_line(Engine *e, int y, uint32_t *out) {
+@@ -4241,7 +4475,7 @@ static void render_engine_line(Engine *e, int y, uint32_t *out) {
              ext = m && win_ext_on && win_lines[wy] == ((uint32_t)w1h << 16 | w0h);
              ext0 = ext ? win_ext[wy][0] : NULL, ext1 = ext ? win_ext[wy][1] : NULL;
          }
@@ -3948,7 +4081,7 @@ index ce36efb..50e594e 100644
          int ui_own = pass == 2 && on_screen; /* the UI layer: its own line's windows (see ctl below) */
          /* In Lavos's battle (ws_lavos_lasers), not a line set back under the battle menu (win_under_menu): the game
           * blanked it there, and the panel's layer is drawn with the windows the game set. Given back, his lasers cut
-@@ -4286,7 +4479,8 @@ static void render_engine_line(Engine *e, int y, uint32_t *out) {
+@@ -4286,7 +4520,8 @@ static void render_engine_line(Engine *e, int y, uint32_t *out) {
              if (hd) for (int x = mx0; x < mx1; x++) if (x < p0 || x >= p1) hd[x] = (VideoHd){0};
              mx0 = p0, mx1 = p1;
          }
@@ -3958,15 +4091,15 @@ index ce36efb..50e594e 100644
          for (int k = 0; k < STRIPS_CHUNKS_MAX; k++) { /* in column order, as one thread adds them up */
              e->shown_now |= acc[k].shown;
              if (acc[k].marker_seen) marker_seen = 1; /* written only so: the other engine may be drawing (video_render_line) */
-@@ -4357,6 +4551,7 @@ advance:
+@@ -4357,6 +4592,7 @@ advance:
              bottom_top.rgba[y][x] = p;
          }
      }
-+    if (gpu_lane && !gpu) gpu_add_rect(e, y, 0, width); /* whole, by the CPU */
++    if (gpu_lane && !gpu) gpu_add_rect(e, y, 0, width, 0); /* whole, by the CPU */
  }
  
  /* Reference for EGG_RENDER_CHECK (removed once the speed-up is done). */
-@@ -4402,7 +4597,7 @@ static void render_engine_line_ref(Engine *e, int y, uint32_t *out) {
+@@ -4402,7 +4638,7 @@ static void render_engine_line_ref(Engine *e, int y, uint32_t *out) {
          goto advance;
      }
      if (disp_mode == 2) { /* VRAM display: LCDC bank as a 15-bit bitmap */
@@ -3975,7 +4108,7 @@ index ce36efb..50e594e 100644
          for (int x = 0; x < width; x++) {
              int sx = x - m;
              out[x] = sx < 0 || sx >= SCREEN_W ? 0xFF000000u : to_rgba(vr16(bank, 0x1FFFF, ((uint32_t)ly * 256 + sx) * 2));
-@@ -4415,9 +4610,9 @@ static void render_engine_line_ref(Engine *e, int y, uint32_t *out) {
+@@ -4415,9 +4651,9 @@ static void render_engine_line_ref(Engine *e, int y, uint32_t *out) {
      }
  
      {
@@ -3988,7 +4121,7 @@ index ce36efb..50e594e 100644
          uint16_t (*bgline)[VIDEO_LINE_MAX] = bgline_by[e->id];
          HdLine *bghd = bghd_by[e->id];
          ObjLine *ol = &ol_by[e->id][0], *ol_all = &ol_by[e->id][1], *ol_ui = &ol_by[e->id][2];
-@@ -4428,8 +4623,8 @@ static void render_engine_line_ref(Engine *e, int y, uint32_t *out) {
+@@ -4428,8 +4664,8 @@ static void render_engine_line_ref(Engine *e, int y, uint32_t *out) {
          int enabled[4] = {0};
          /* The 3D layer (engine A BG0 in 3D mode): its line in the buffer's columns, scrolled by BG0HOFS, and each
           * pixel's alpha; for the age selector's shifted picture (sel_shift), also drawn with its ring. */
@@ -3999,7 +4132,7 @@ index ce36efb..50e594e 100644
          uint16_t (*line3d)[VIDEO_LINE_MAX] = line3d_by[e->id];
          uint8_t (*alpha3d)[VIDEO_LINE_MAX] = alpha3d_by[e->id];
          int is3d = e->id == 0 && (dispcnt & 0x108) == 0x108 && mode != 6;
-@@ -4487,7 +4682,7 @@ static void render_engine_line_ref(Engine *e, int y, uint32_t *out) {
+@@ -4487,7 +4723,7 @@ static void render_engine_line_ref(Engine *e, int y, uint32_t *out) {
          /* Camera smoothing: the text box stays still while the field slides. On its lines (BG0/BG1 switched to
           * one-screen maps, margin_bg) the box's pixels go to the party layer, and the slid picture shows the room
           * under the box (the layers as the frame started, as in the margins). */
@@ -4008,7 +4141,7 @@ index ce36efb..50e594e 100644
          uint16_t (*under)[VIDEO_LINE_MAX] = under_by[e->id];
          int box = 0;
          if (on_screen && y < e->box_top && ((enabled[0] && box_bg(e, 0)) || (enabled[1] && box_bg(e, 1)))) e->box_top = y;
-@@ -5010,8 +5205,8 @@ static void snap_save(RenderSnap *s, const Engine *e, int y) {
+@@ -5010,8 +5246,8 @@ static void snap_save(RenderSnap *s, const Engine *e, int y) {
      }
      if (s->has_top) s->top_box_now = top_box_now;
      if (!s->own || e->track_top) s->marker_seen = marker_seen, s->marker_map = marker_map;
@@ -4019,7 +4152,7 @@ index ce36efb..50e594e 100644
      s->whole_party = s->has_party && !e->party && e->sliding && !e->rows; /* the condition under which the line may start it */
      if (s->whole_party) memcpy(s->party_all, party_frame, sizeof party_frame), memcpy(s->hd_party_all, hd_party, sizeof hd_party);
      s->markers = e->track_top && y == SS_MAP_Y;
-@@ -5075,7 +5270,7 @@ static int snap_diff(const RenderSnap *ref, const Engine *e, int y, char *what,
+@@ -5075,7 +5311,7 @@ static int snap_diff(const RenderSnap *ref, const Engine *e, int y, char *what,
      snap_save(&now, e, y);
      int w = SCREEN_W + 2 * e->margin, on = y >= 0 && y < SCREEN_H;
  #define DIFF_ROW(name, arr, fmt)                                                                                  \
@@ -4028,7 +4161,7 @@ index ce36efb..50e594e 100644
          if (now.arr[x] != ref->arr[x]) {                                                                          \
              SDL_snprintf(what, n, name " col %d: ref " fmt " new " fmt, x, ref->arr[x], now.arr[x]);             \
              return 1;                                                                                             \
-@@ -5083,7 +5278,7 @@ static int snap_diff(const RenderSnap *ref, const Engine *e, int y, char *what,
+@@ -5083,7 +5319,7 @@ static int snap_diff(const RenderSnap *ref, const Engine *e, int y, char *what,
      DIFF_ROW("frame", frame, "%08x")
      if (ref->has_party) DIFF_ROW("party", party, "%08x")
      if (ref->has_still) DIFF_ROW("still", still, "%08x")
@@ -4037,7 +4170,7 @@ index ce36efb..50e594e 100644
          const char *b = hd_differs(&now.hd_frame[x], &ref->hd_frame[x])                ? "hd_frame"
                          : ref->has_party && hd_differs(&now.hd_party[x], &ref->hd_party[x]) ? "hd_party"
                          : ref->has_still && hd_differs(&now.hd_still[x], &ref->hd_still[x]) ? "hd_still"
-@@ -5104,16 +5299,19 @@ static int snap_diff(const RenderSnap *ref, const Engine *e, int y, char *what,
+@@ -5104,16 +5340,19 @@ static int snap_diff(const RenderSnap *ref, const Engine *e, int y, char *what,
              SDL_snprintf(what, n, "marker_now row");
              return 1;
          }
@@ -4061,7 +4194,7 @@ index ce36efb..50e594e 100644
      if (memcmp(&now.eng, &ref->eng, sizeof now.eng)) {
          const uint8_t *a = (const uint8_t *)&ref->eng, *b = (const uint8_t *)&now.eng;
          size_t k = 0;
-@@ -5246,14 +5444,530 @@ static int frame_skipped(void) {
+@@ -5246,14 +5485,569 @@ static int frame_skipped(void) {
  }
  
  static void side_line(void *ctx) {
@@ -4194,7 +4327,7 @@ index ce36efb..50e594e 100644
 +    if (!bottom_same) b->e = engines[1]; /* else as it was left */
 +    b->y0 = 1, b->y1 = SCREEN_H - 1;
 +    Engine *a = &engines[0];
-+    int whole = a->party || a->sel_shift || a->rows || a->still_bgs || a->clouds || a->obj_stretch || a->track_top || a->sliding;
++    int whole = a->party || a->sel_shift || a->rows || a->still_bgs || a->clouds || a->track_top || a->sliding;
 +    memset(band_box, 0, sizeof band_box);
 +    int n = whole ? 1 : BANDS - 1, y = 1;
 +    Engine at = *a;
@@ -4305,7 +4438,7 @@ index ce36efb..50e594e 100644
 +    }
 +}
 +
-+static void bands_check(void);
++static void bands_check(void), affine_selftest(void);
 +
 +/* Whether this frame can go to the GPU: its picture is all that is shown, and nothing is laid over it here. */
 +static int gpu_wanted(void) {
@@ -4385,17 +4518,26 @@ index ce36efb..50e594e 100644
 +    strips_alone(1);
 +    if (gpu_rest) gpu_rest--;
 +    gpu_now = gpu_ready && gpu_on && !gpu_rest && gpu_wanted();
-+    if (gpu_now) gpu_begin();
++    if (gpu_now) {
++        gpu_begin();
++        const uint8_t *r = line_rec[1].io[0] + 0x6C;
++        int same = 1;
++        for (int l = 2; l < SCREEN_H && same; l++) same = !memcmp(line_rec[l].io[0] + 0x6C, r, 2);
++        gpu_set->fade = same && (r[0] & 31) && (r[1] >> 6 == 1 || r[1] >> 6 == 2) ? (uint16_t)(r[0] | r[1] << 8) : 0;
++    }
 +    if (gpu_now && !render_check) gpu_reference();
 +    bottom_compare();
 +    bands_cut();
 +    if (render_check) {
++#ifndef __vita__
++        affine_selftest();
++#endif
 +        bands_check();
 +        return 1;
 +    }
 +    if (gpu_now) { /* line 0 was drawn in its time */
 +        bands[1].e.lane = 3;
-+        gpu_add_rect(&bands[1].e, 0, 0, gpu_set->w);
++        gpu_add_rect(&bands[1].e, 0, 0, gpu_set->w, 0);
 +    }
 +    bands_from = SDL_GetTicksNS(), sync_start_ns += bands_from - t0;
 +    SDL_SetAtomicInt(&bands_left, n_bands - bottom_same), SDL_SetAtomicInt(&bands_next, bottom_same);
@@ -4435,7 +4577,8 @@ index ce36efb..50e594e 100644
 +    if (bands_done()) finish_bands_frame();
 +}
 +
-+/* Once a second: the rhythm the host can hold. late: frames whose picture could not be begun. */
++/* Three times a second: the rhythm the host can hold. late: frames whose picture could not be begun. */
++enum { RHYTHM_FRAMES = 20 };
 +static void rhythm_set(int late) {
 +    static uint64_t wait_was, sync_was, next_try, down;
 +    double cost = bands_n_second ? (double)bands_ns_second / 1e6 / bands_n_second : (double)bands_cost / 1e6; /* a picture's to the threads */
@@ -4444,16 +4587,16 @@ index ce36efb..50e594e 100644
 +    static int patience = 4;
 +    uint64_t wait = sched_wait_ns(), sync = sync_start_ns + sync_end_ns, now = SDL_GetTicksNS();
 +    unsigned drawn = frames_drawn_ever - frames_was;
-+    double w = (double)(wait - wait_was) / 60e6, k = drawn ? (double)(sync - sync_was) / 1e6 / drawn + 0.8 : 0; /* ms: left over by a frame; a picture's cost to the game */
-+    if (rhythm == 1 && late > 4) {
++    double w = (double)(wait - wait_was) / 1e6 / RHYTHM_FRAMES, k = drawn ? (double)(sync - sync_was) / 1e6 / drawn + 0.8 : 0; /* ms: left over by a frame; a picture's cost to the game */
++    if (sync < sync_was) k = 3; /* the log began them again */
++    if (rhythm == 1 && late > 3) {
 +        rhythm = 2;
-+        patience = now < next_try ? SDL_min(patience * 2, 64) : 4; /* tried in vain */
-+        next_try = now + (uint64_t)patience * SDL_NS_PER_SECOND;
-+        down = now;
-+    } else if (rhythm == 2 && w > k / 2 + 1 && cost < 13 && (now >= next_try || (cost < 9 && w > k / 2 + 2 && now >= down + 2 * SDL_NS_PER_SECOND))) {
-+        /* Well within what it can hold (another scene than the one that was too much), it does not wait its turn. */
++        patience = now < next_try ? SDL_min(patience * 2, 32) : 4; /* tried in vain */
++        next_try = now + (uint64_t)patience * SDL_NS_PER_SECOND, down = now;
++    } else if (rhythm == 2 && w > k / 2 + 1 && cost < 13 && (now >= next_try || (patience <= 8 && cost < 10 && w > k / 2 + 1.5 && now >= down + SDL_NS_PER_SECOND / 2))) {
++        /* Well within what it can hold (a scene's change was too much, not the scene), it does not wait its turn. */
 +        rhythm = 1;
-+        next_try = now + 5 * SDL_NS_PER_SECOND;
++        next_try = now + 3 * SDL_NS_PER_SECOND;
 +    }
 +    wait_was = wait, sync_was = sync, frames_was = frames_drawn_ever;
 +}
@@ -4464,6 +4607,35 @@ index ce36efb..50e594e 100644
 +    while (!bands_done()) SDL_Delay(1);
 +    finish_bands_frame();
 +}
++
++#ifndef __vita__
++/* EGG_RENDER_CHECK: affine BGs with registers of all kinds over the VRAM there is, both ways. */
++static void affine_selftest(void) {
++    static uint8_t io[LINE_REGS];
++    static uint16_t a[VIDEO_LINE_MAX], b[VIDEO_LINE_MAX];
++    static unsigned n, bad, some;
++    static uint32_t r = 1;
++#define RANDOM() (r = r * 1664525u + 1013904223u, r >> 8)
++    Engine e = engines[0];
++    const uint8_t *was = line_io[e.lane];
++    line_io[e.lane] = io;
++    for (int i = 0; i < 40; i++, n++) {
++        for (size_t k = 0; k < sizeof io; k++) io[k] = (uint8_t)RANDOM();
++        for (int k = 0x20; k < 0x40; k += 2) if (RANDOM() & 3) io[k + 1] = RANDOM() & 1 ? 0 : 0xFF; /* mostly small steps */
++        const int bg = 2 + (RANDOM() & 1);
++        const uint32_t dispcnt = (RANDOM() & 0x7F000000u) | (RANDOM() % 6);
++        for (int k = 0; k < 2; k++) e.ref_x[k] = (int32_t)(RANDOM() & 0x7FFFF) - 0x20000, e.ref_y[k] = (int32_t)(RANDOM() & 0x7FFFF) - 0x20000;
++        memset(a, 0, sizeof a), memset(b, 0, sizeof b);
++        bg_affine(&e, bg, dispcnt, 0, a);
++        affine_plain = 1, bg_affine(&e, bg, dispcnt, 0, b), affine_plain = 0;
++        bad += memcmp(a, b, sizeof a) != 0;
++        for (int x = 0; x < VIDEO_LINE_MAX; x++) if (b[x]) { some++; break; }
++    }
++#undef RANDOM
++    line_io[e.lane] = was;
++    if (n % 40000 == 0) rt_log("affine check: %u lines, %u with anything, %u differ", n, some, bad);
++}
++#endif
 +
 +/* EGG_RENDER_CHECK: the frame in pieces and in one, compared. */
 +static unsigned gpu_checked;
@@ -4484,7 +4656,7 @@ index ce36efb..50e594e 100644
 +    int check = render_check;
 +    render_check = 0;
 +    for (int p = 0; p < RT_VRAM_SIZE >> PAGE_SHIFT; p++) if (memcmp(shadow_vram + ((size_t)p << PAGE_SHIFT), rt_vram + ((size_t)p << PAGE_SHIFT), PAGE) && bad < 20) rt_log("bands check: VRAM page %d not copied", p);
-+    if (gpu_now) bands[1].e.lane = 3, gpu_add_rect(&bands[1].e, 0, 0, gpu_set->w);
++    if (gpu_now) bands[1].e.lane = 3, gpu_add_rect(&bands[1].e, 0, 0, gpu_set->w, 0);
 +    for (int k = n_bands - 1; k >= bottom_same; k--) band_draw(&bands[k]); /* in another order than one thread's */
 +    if (gpu_now) {
 +        gpu_slots(gpu_set), gpu_check_draw(gpu_set, frame[0], VIDEO_LINE_MAX), gpu_now = 0, gpu_checked++;
@@ -4575,7 +4747,7 @@ index ce36efb..50e594e 100644
 +        int rest = rhythm == 2 && rhythm_on && bands_last && (turn ^= 1); /* the other one of the two */
 +        if (bands_busy && !rest && rhythm_on && !movie_frame && sched_video_lag() < 72) bands_help(); /* a movie's decoder needs this thread more */
 +        late += bands_busy && !rest;
-+        if (++nth_frame == 60) rhythm_set(late), nth_frame = late = 0;
++        if (++nth_frame == RHYTHM_FRAMES) rhythm_set(late), nth_frame = late = 0;
 +        skip_frame = bands_busy || rest || frame_skipped(); /* drawn when the one before is */
 +        frames_busy += bands_busy || rest;
 +        if (skip_frame) {
@@ -4593,7 +4765,7 @@ index ce36efb..50e594e 100644
      if (line == 0) hd_on = gfxmod_hd_scale() > 0;
      if (line && engines_apart && own_rows(&engines[0], line) && own_rows(&engines[1], line) && strips_side(side_line, &line)) {
          draw_engine_rows(&engines[0], line);
-@@ -5330,9 +6044,42 @@ static void ui_to_edges(int w, int rows, int shown) {
+@@ -5330,9 +6124,42 @@ static void ui_to_edges(int w, int rows, int shown) {
  }
  
  void video_end_frame(void) {
@@ -4637,7 +4809,7 @@ index ce36efb..50e594e 100644
          log_frames = 0;
          if (render_check) {
              uint64_t ref_t = check_ref_by[0] + check_ref_by[1], new_t = check_new_by[0] + check_new_by[1];
-@@ -5341,12 +6088,22 @@ void video_end_frame(void) {
+@@ -5341,12 +6168,22 @@ void video_end_frame(void) {
              check_lines_by[0] = check_lines_by[1] = check_bad_by[0] = check_bad_by[1] = 0;
              check_ref_by[0] = check_ref_by[1] = check_new_by[0] = check_new_by[1] = 0;
          }
@@ -4663,7 +4835,7 @@ index ce36efb..50e594e 100644
              SDL_memset(prof_by, 0, sizeof prof_by);
          }
      }
-@@ -5357,21 +6114,27 @@ void video_end_frame(void) {
+@@ -5357,21 +6194,27 @@ void video_end_frame(void) {
      const Engine *et = &engines[a_top ? 0 : 1];
      int m = et->margin, mb = eb->margin, w = SCREEN_W + 2 * m;
      int rows = et->rows, h = SCREEN_H + 2 * rows; /* the top screen's picture, with the zoom out's rows */
@@ -4695,7 +4867,7 @@ index ce36efb..50e594e 100644
      present_main_h = main_from == SS_FROM_WIDE ? h : SCREEN_H;
      present_party_on = et->party && present_main_w == w; /* the field: main is the wide picture */
      for (int y = 0; present_party_on && y < h; y++) {
-@@ -5431,11 +6194,13 @@ void video_end_frame(void) {
+@@ -5431,11 +6274,13 @@ void video_end_frame(void) {
                  if (u) present_hd_main[i].below = (uint16_t)((u >> 3 & 31) | (u >> 11 & 31) << 5 | (u >> 19 & 31) << 10);
              }
          }
@@ -4711,7 +4883,7 @@ index ce36efb..50e594e 100644
          for (int i = 0; i < 256; i++) bottom_top.palette[i] = pal16(eb->pal + (uint32_t)i * 2) & 0x7FFF;
          bottom_top.bg3_hofs = reg16(eb, 0x1C) & 0x1FF, bottom_top.bg3_vofs = reg16(eb, 0x1E) & 0x1FF;
          present_bottom_top = bottom_top;
-@@ -5453,13 +6218,18 @@ void video_end_frame(void) {
+@@ -5453,13 +6298,18 @@ void video_end_frame(void) {
  int video_copy_frame(uint32_t *top, uint32_t *bottom, uint32_t *main, int *main_h, uint32_t *party, int *party_on, uint32_t *still,
                       int *still_on, VideoStill *still_at, uint32_t *ui, int *ui_on, VideoHdFrame *hd) {
      SDL_LockMutex(present_lock);
@@ -4734,7 +4906,7 @@ index ce36efb..50e594e 100644
      *party_on = present_party_on;
      if (present_party_on) memcpy(party, present_party, (size_t)w * h * 4);
      *still_on = present_still_on;
-@@ -5497,6 +6267,9 @@ uint64_t video_frame_serial(int *camera_dx, int *camera_dy, int *cut, uint64_t *
+@@ -5497,6 +6347,9 @@ uint64_t video_frame_serial(int *camera_dx, int *camera_dy, int *cut, uint64_t *
  }
  
  void video_state(RtStateIO *s) {
@@ -5075,16 +5247,17 @@ index 02825b8..e3dca09 100644
  int ws_omen_kept(int x); /* BG2's column x (0..255) shows the Omen's own picture, not a column past its sides the wave brings in */
  int ws_sun_shrine(void); /* the Sun Shrine of 2300 A.D. (location 0xff) is shown */
 diff --git a/tools/recomp/overrides.txt b/tools/recomp/overrides.txt
-index 3d6bdd2..a94cae3 100644
+index 3d6bdd2..54522ed 100644
 --- a/tools/recomp/overrides.txt
 +++ b/tools/recomp/overrides.txt
-@@ -132,3 +132,13 @@ ov009 0213577c rt_ct_ending_tab
+@@ -132,3 +132,14 @@ ov009 0213577c rt_ct_ending_tab
  ov009 021395dc rt_ct_atlas_input wrap
  # The menu's Bestiary, likewise (its rows drawn by ov018 0x0219dd68).
  ov018 0219c858 rt_ct_bestiary_input wrap
 +
 +# NitroSDK memory copies and fills, the C library's strcmp and the movies' colour conversion (YUV to 15-bit, 2x2 pixels
 +# at a time): the same results, a page of memory at a time (runtime/memory.c). EGG_CHECK_NATIVE=1 compares each call.
++main 02009794 rt_sdk_fill16 wrap
 +main 020097ac rt_sdk_copy16 wrap
 +main 020097c8 rt_sdk_fill32 wrap
 +main 020097dc rt_sdk_copy32 wrap

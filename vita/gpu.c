@@ -1,6 +1,6 @@
 /* The top screen's picture drawn by the Vita's GPU: runtime/gpu_lines.h describes it (a GpuSet), and this draws it into
  * one of SDL's target textures with the shaders of runtime/gpu_shader.h, in Cg. They are compiled the first time with
- * libshacccg.suprx and kept in ux0:data/ct/. Anything that fails leaves the CPU's drawing as it was, and says so in the
+ * libshacccg.suprx and kept in ux0:data/ct/shaders/. Anything that fails leaves the CPU's drawing as it was, and says so in the
  * log. SDL's renderer owns the GXM context; it is lent by the two functions of patches/sdl-vitagxm.patch. */
 #include <SDL3/SDL.h>
 #include <psp2/appmgr.h>
@@ -51,7 +51,8 @@ static const struct { const char *what; int simple; shark_opt opt; int fastmath,
     {"O1", 0, SHARK_OPT_SAFE, 0, 0}, {"O3 and fast", 0, SHARK_OPT_FAST, 1, 1}, {"O1 without extensions", 1, SHARK_OPT_SAFE, 0, 0}, {"O0", 1, SHARK_OPT_SLOW, 0, 0},
 };
 enum { WAYS = (int)SDL_arraysize(ways) };
-#define TRY_FILE VITA_DATA_DIR "gpu-try.txt"
+#define SHADER_DIR VITA_DATA_DIR "shaders/"
+#define TRY_FILE SHADER_DIR "gpu-try.txt"
 
 static int fatal;                          /* the compiler said so */
 static size_t taken, taken_most, refused;  /* the compiler's memory */
@@ -83,29 +84,48 @@ static uint32_t text_hash(const char *s) {
 
 static int compiled; /* 1 done, -1 failed, 2 failed: start again for the next way */
 
-/* The programs earlier versions left there. Only files named as these are, gpu-<number>-<8 hex digits>.gxp. */
+/* They have a folder of their own, ux0:data/ct/shaders/; up to 00.17 they lay beside the game, and are moved there. Only
+ * files named as these are, gpu-<number>-<8 hex digits>.gxp. */
 static uint32_t kept_hash[PROGRAMS];
-static void old_programs(void) {
-    int n = 0, gone = 0;
+static int shader_name(const char *name, int *i, unsigned *hash) {
+    int end = 0;
+    return sscanf(name, "gpu-%d-%8x.gxp%n", i, hash, &end) == 2 && end && !name[end];
+}
+static void shader_folder(void) {
+    int n = 0, moved = 0, i;
+    unsigned hash;
+    SDL_CreateDirectory(VITA_DATA_DIR "shaders");
     char **names = SDL_GlobDirectory(VITA_DATA_DIR, "gpu-*.gxp", 0, &n);
     for (int k = 0; names && k < n; k++) {
-        int i, end = 0;
-        unsigned hash;
-        if (sscanf(names[k], "gpu-%d-%8x.gxp%n", &i, &hash, &end) != 2 || !end || names[k][end] || (i >= 0 && i < PROGRAMS && kept_hash[i] == hash)) continue;
+        if (!shader_name(names[k], &i, &hash)) continue;
+        char from[160], to[160];
+        SDL_snprintf(from, sizeof from, VITA_DATA_DIR "%s", names[k]), SDL_snprintf(to, sizeof to, SHADER_DIR "%s", names[k]);
+        moved += SDL_RenamePath(from, to);
+    }
+    SDL_free(names);
+    if (moved) rt_log("gpu: %d shaders moved to " SHADER_DIR, moved);
+    static const char *const notes[] = {VITA_DATA_DIR "gpu.try", VITA_DATA_DIR "gpu-try.txt"}; /* where the attempts were noted */
+    for (int k = 0; k < 2; k++) if (SDL_GetPathInfo(notes[k], NULL)) SDL_RemovePath(notes[k]);
+}
+/* Once the present ones are all there: those of earlier versions go. */
+static void old_programs(void) {
+    int n = 0, gone = 0, i;
+    unsigned hash;
+    char **names = SDL_GlobDirectory(SHADER_DIR, "gpu-*.gxp", 0, &n);
+    for (int k = 0; names && k < n; k++) {
+        if (!shader_name(names[k], &i, &hash) || (i >= 0 && i < PROGRAMS && kept_hash[i] == hash)) continue;
         char path[160];
-        SDL_snprintf(path, sizeof path, VITA_DATA_DIR "%s", names[k]);
+        SDL_snprintf(path, sizeof path, SHADER_DIR "%s", names[k]);
         gone += SDL_RemovePath(path);
     }
     SDL_free(names);
     if (gone) rt_log("gpu: %d shaders of earlier versions removed", gone);
-    size_t size;
-    void *old = SDL_LoadFile(VITA_DATA_DIR "gpu.try", &size); /* 00.11's note */
-    if (old) SDL_free(old), SDL_RemovePath(VITA_DATA_DIR "gpu.try");
 }
 
 static int compile_all(SceSize argn, void *arg) {
     (void)argn, (void)arg;
     int started = 0, failed = 0;
+    shader_folder();
     compiled = 1;
     for (int i = 0; i < PROGRAMS && compiled == 1; i++) {
         static char text[16384];
@@ -115,7 +135,7 @@ static int compile_all(SceSize argn, void *arg) {
         unsigned hash = (unsigned)text_hash(text), tried_hash = 0, way = 0;
         char path[128], note[64];
         kept_hash[i] = hash;
-        SDL_snprintf(path, sizeof path, VITA_DATA_DIR "gpu-%d-%08x.gxp", i, hash);
+        SDL_snprintf(path, sizeof path, SHADER_DIR "gpu-%d-%08x.gxp", i, hash);
         size_t size = 0;
         void *kept = SDL_LoadFile(path, &size);
         if (kept && size > 64 && !memcmp(kept, "GXP", 4)) {
