@@ -2166,10 +2166,10 @@ index 0000000..6fe4f81
 +}
 diff --git a/runtime/movie_hw.c b/runtime/movie_hw.c
 new file mode 100644
-index 0000000..dc311ca
+index 0000000..42a7811
 --- /dev/null
 +++ b/runtime/movie_hw.c
-@@ -0,0 +1,238 @@
+@@ -0,0 +1,262 @@
 +/* Movie mods without FFmpeg, on a console's own video player (movie_hw.h): an MP4 (H.264, AAC) in mods/cutscenes named
 + * after the ROM's movie plays in its place, or the Steam copy's (movie.c tells more: the same names, the same skipping, the
 + * same going on of a scene's bottom screen). The player has threads and a clock of its own, so the sound does not depend
@@ -2408,6 +2408,30 @@ index 0000000..dc311ca
 +void hw_movie_volume(float v) { (void)v; }
 +void hw_movie_close(void) {}
 +#endif
++
++/* The movies' sound decoder (ov008): r0 a channel's state, r1 its side; it leaves 128 samples where the state's second
++ * word says. EGG_MOVIE_PCM=<file>: they are kept, 16-bit, <file>.0 the left and <file>.1 the right (tools/hd_movies.py). */
++void rt_movie_sound(CPU *cpu) {
++#ifndef __vita__
++    static const char *name;
++    static FILE *file[2];
++    uint32_t state = R[0], side = R[1] & 1;
++    rt_call_wrapped(cpu, "ov008", 0x02123064u);
++    if (!name) name = getenv("EGG_MOVIE_PCM") ? getenv("EGG_MOVIE_PCM") : "";
++    if (!*name) return;
++    if (!file[side]) {
++        char path[1100];
++        snprintf(path, sizeof path, "%s.%u", name, (unsigned)side);
++        if (!(file[side] = fopen(path, "wb"))) return;
++    }
++    uint32_t from = rt_r32(state + 4);
++    uint16_t samples[128];
++    for (uint32_t i = 0; i < 128; i++) samples[i] = (uint16_t)rt_r16(from + i * 2);
++    fwrite(samples, 2, 128, file[side]);
++#else
++    rt_call_wrapped(cpu, "ov008", 0x02123064u);
++#endif
++}
 diff --git a/runtime/movie_hw.h b/runtime/movie_hw.h
 new file mode 100644
 index 0000000..fea2a92
@@ -3237,16 +3261,10 @@ index c6f9039..20bb203 100644
  void dump_spu_reset(void);
  void dump_spu_start(int ch);
 diff --git a/runtime/spu.c b/runtime/spu.c
-index bbacfc7..80c49da 100644
+index bbacfc7..13e74c8 100644
 --- a/runtime/spu.c
 +++ b/runtime/spu.c
-@@ -8,11 +8,14 @@
- #include <stdio.h>
- #include <stdlib.h>
- 
-+#include "movie.h"
- #include "sound.h"
- 
+@@ -13,6 +13,8 @@
  #define LATENCY_MIN 0.04 /* seconds queued when output (re)starts, and the most allowed before dropping */
  #define LATENCY_MAX 0.15
  
@@ -3255,7 +3273,7 @@ index bbacfc7..80c49da 100644
  SpuChannel spu_ch[SPU_CHANNELS];
  float spu_master = 1.0f;
  SpuMod spu_mod[SPU_CHANNELS];
-@@ -44,8 +47,22 @@ static void wav_header(void) {
+@@ -44,6 +46,19 @@ static void wav_header(void) {
      fseek(wav, 0, SEEK_END);
  }
  
@@ -3274,11 +3292,8 @@ index bbacfc7..80c49da 100644
 +
  void spu_open_output(void) {
      const char *path = getenv("EGG_WAV");
-+    if (getenv("EGG_MOVIE_PCM")) spu_fast = 0; /* movie_pcm */
      if (path && (wav = fopen(path, "wb")) != NULL) wav_header();
-     if (getenv("EGG_MUTE")) return;
-     if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
-@@ -58,10 +75,14 @@ void spu_open_output(void) {
+@@ -58,10 +73,14 @@ void spu_open_output(void) {
          rt_log("audio: %s", SDL_GetError());
          return;
      }
@@ -3293,51 +3308,7 @@ index bbacfc7..80c49da 100644
      memset(spu_ch, 0, sizeof spu_ch);
      memset(spu_mod, 0, sizeof spu_mod);
      spu_master = 1.0f;
-@@ -148,6 +169,33 @@ static void mix_mod(SpuChannel *c, const SpuMod *m, float *out, uint32_t frames,
-     }
- }
- 
-+#ifndef __vita__
-+/* EGG_MOVIE_PCM=<file>: a movie's sound as its decoder left it, each sample once, whatever the host's pace (a file for
-+ * each of its two channels: <file>.0 the left, <file>.1 the right). tools/hd_movies.py makes the HD movies' sound of it. */
-+static void movie_pcm(const SpuChannel *c, uint32_t i, int sample) {
-+    static const char *name;
-+    static FILE *file[2];
-+    static uint32_t last[2];
-+    if (!name) name = getenv("EGG_MOVIE_PCM") ? getenv("EGG_MOVIE_PCM") : "";
-+    if (!*name) return;
-+    spu_fast = 0;
-+    int side = c->pan > 64;
-+    if (!movie_running() || c->format != SPU_PCM16) return;
-+    if (!file[side]) {
-+        char path[1024];
-+        snprintf(path, sizeof path, "%s.%d", name, side);
-+        if (!(file[side] = fopen(path, "wb"))) return;
-+        rt_log("movie sound: %s at %.1f Hz", path, SPU_CLOCK / c->timer);
-+        last[side] = ~0u;
-+    }
-+    if (last[side] == i) return;
-+    if (last[side] != ~0u && i != last[side] + 1 && i != c->loop_start / 2) rt_log("movie sound: from sample %u to %u", last[side], i);
-+    int16_t v = (int16_t)sample;
-+    fwrite(&v, 2, 1, file[side]);
-+    last[side] = i;
-+}
-+#endif
-+
- static void mix_pcm(SpuChannel *c, float *out, uint32_t frames, float gl, float gr, double step) {
-     uint32_t end, loop;
-     const SpuMod *m = &spu_mod[c - spu_ch];
-@@ -171,6 +219,9 @@ static void mix_pcm(SpuChannel *c, float *out, uint32_t frames, float gl, float
-         } else {
-             s0 = pcm_sample(c, i);
-             s1 = i + 1 < end ? pcm_sample(c, i + 1) : c->repeat != SPU_LOOP_ONESHOT ? pcm_sample(c, loop) : s0;
-+#ifndef __vita__
-+            movie_pcm(c, i, s0);
-+#endif
-         }
-         float s = (s0 + (s1 - s0) * frac) * (1.0f / 32768.0f);
-         out[f * 2] += s * gl;
-@@ -212,6 +263,106 @@ static void mix_psg(SpuChannel *c, int ch, float *out, uint32_t frames, float gl
+@@ -212,6 +231,106 @@ static void mix_psg(SpuChannel *c, int ch, float *out, uint32_t frames, float gl
      c->pos = phase + sub;
  }
  
@@ -3444,7 +3415,7 @@ index bbacfc7..80c49da 100644
  static void output(const float *buf, uint32_t frames) {
  #ifdef SPU_CAPTURE /* the audio dump's own copy of the mixer (sound_dump.c) */
      SPU_CAPTURE(buf, frames);
-@@ -221,6 +372,7 @@ static void output(const float *buf, uint32_t frames) {
+@@ -221,6 +340,7 @@ static void output(const float *buf, uint32_t frames) {
      if (stream) {
          int queued = SDL_GetAudioStreamQueued(stream);
          if (queued == 0) { /* (re)start: queue some silence so host scheduling jitter does not underrun */
@@ -3452,7 +3423,7 @@ index bbacfc7..80c49da 100644
              static float silence[SPU_RATE / 25 * 2]; /* LATENCY_MIN */
              SDL_PutAudioStreamData(stream, silence, sizeof silence);
          }
-@@ -238,8 +390,56 @@ static void output(const float *buf, uint32_t frames) {
+@@ -238,8 +358,56 @@ static void output(const float *buf, uint32_t frames) {
      }
  }
  
@@ -3509,7 +3480,7 @@ index bbacfc7..80c49da 100644
      static float buf[SPU_RATE / 10 * 2];
      frac_frames += seconds * SPU_RATE;
      uint32_t frames = (uint32_t)frac_frames;
-@@ -247,15 +447,42 @@ void spu_render(double seconds, int speed, uint16_t normal, uint16_t music, floa
+@@ -247,15 +415,42 @@ void spu_render(double seconds, int speed, uint16_t normal, uint16_t music, floa
      frac_frames -= (uint32_t)frac_frames;
      if (frames == 0) return;
      memset(buf, 0, frames * 2 * sizeof(float));
@@ -3554,7 +3525,7 @@ index bbacfc7..80c49da 100644
      }
      music_mix(buf, frames, music_speed, speed, music_gain, effects_gain);
      for (uint32_t i = 0; i < frames * 2; i++) buf[i] = SDL_clamp(buf[i] * spu_master, -1.0f, 1.0f);
-@@ -263,6 +490,8 @@ void spu_render(double seconds, int speed, uint16_t normal, uint16_t music, floa
+@@ -263,6 +458,8 @@ void spu_render(double seconds, int speed, uint16_t normal, uint16_t music, floa
  }
  
  void spu_state(RtStateIO *s) {
@@ -5821,10 +5792,10 @@ index 02825b8..e3dca09 100644
  int ws_omen_kept(int x); /* BG2's column x (0..255) shows the Omen's own picture, not a column past its sides the wave brings in */
  int ws_sun_shrine(void); /* the Sun Shrine of 2300 A.D. (location 0xff) is shown */
 diff --git a/tools/recomp/overrides.txt b/tools/recomp/overrides.txt
-index 3d6bdd2..e47ca09 100644
+index 3d6bdd2..e346b7e 100644
 --- a/tools/recomp/overrides.txt
 +++ b/tools/recomp/overrides.txt
-@@ -132,3 +132,18 @@ ov009 0213577c rt_ct_ending_tab
+@@ -132,3 +132,19 @@ ov009 0213577c rt_ct_ending_tab
  ov009 021395dc rt_ct_atlas_input wrap
  # The menu's Bestiary, likewise (its rows drawn by ov018 0x0219dd68).
  ov018 0219c858 rt_ct_bestiary_input wrap
@@ -5843,3 +5814,4 @@ index 3d6bdd2..e47ca09 100644
 +main 02009b40 rt_sdk_unpack16 wrap
 +main 0201e498 rt_sdk_strcmp wrap
 +ov008 02122884 rt_movie_colors wrap
++ov008 02123064 rt_movie_sound wrap

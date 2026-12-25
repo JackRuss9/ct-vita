@@ -9,7 +9,7 @@ Picture: decoded by ffmpeg (Mobiclip; its colours are YCoCg, which ffmpeg does n
 Real-ESRGAN's animevideov3 (https://github.com/xinntao/Real-ESRGAN, BSD licence: realesr-animevideov3.pth beside this
 script, from its release v0.2.5.0) and brought down to 960x544. The picture inside the DS's black bars is 256x142: a 16:9 one.
 Sound: ffmpeg does not know its codec, so the game itself plays each movie on the PC and the runtime writes the samples its
-decoder leaves (EGG_MOVIE_PCM). Three times: a busy PC may read some before they are written, and two of three agree.
+decoder leaves (EGG_MOVIE_PCM).
 Needs: ffmpeg with x264 and Python's numpy, opencv and torch. On two cores without a GPU, about an hour for all ten.
 """
 import os, subprocess, sys
@@ -68,22 +68,10 @@ def record(game, name, pcm):
     subprocess.run([game], cwd=os.path.dirname(os.path.abspath(game)), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=400)
 
 
-def sound(pcm, wav_raw):
-    """pcm: the three recordings' names. Each sample as two of them have it; the longest one's end."""
-    sides = []
-    for side in "01":
-        takes = sorted((np.fromfile(f"{p}.{side}", "<i2") for p in pcm), key=len)
-        a, b, c = takes
-        n, m = len(a), len(b)
-        out = c.copy()
-        same = a == b[:n]
-        out[:n][same] = a[same]
-        odd = int(((a != b[:n]) & (a != c[:n]) & (b[:n] != c[:n])).sum())
-        print(f"  {os.path.basename(pcm[0])} side {side}: {len(c) / 32000:.2f} s; samples that differ: {int((a != b[:n]).sum())}, "
-              f"{int((a != c[:n]).sum())}, {int((b != c[:m]).sum())}; no two alike: {odd}")
-        sides.append(out)
+def sound(pcm, raw):
+    sides = [np.fromfile(f"{pcm}.{side}", "<i2") for side in "01"]
     n = min(map(len, sides))
-    np.stack([s[:n] for s in sides], 1).tofile(wav_raw)
+    np.stack([s[:n] for s in sides], 1).tofile(raw)
 
 
 def join(video, raw, out):
@@ -101,14 +89,13 @@ def main():
     enlarge = None
     for name in names:
         print(name, flush=True)
-        video, pcm = os.path.join(work, name + ".mp4"), [os.path.join(os.path.abspath(work), f"{name}.{k}") for k in "123"]
+        video, pcm = os.path.join(work, name + ".mp4"), os.path.join(os.path.abspath(work), name)
         if not os.path.exists(video):
             enlarge = enlarge or model()
             picture(os.path.join(movies, name + ".mods"), video + ".part.mp4", enlarge)
             os.rename(video + ".part.mp4", video)
-        for p in pcm:
-            if not os.path.exists(p + ".1"):
-                record(game, name, p)
+        if not os.path.exists(pcm + ".1"):
+            record(game, name, pcm)
         sound(pcm, os.path.join(work, name + ".raw"))
         join(video, os.path.join(work, name + ".raw"), os.path.join(out, name + ".mp4"))
 
