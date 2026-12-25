@@ -122,3 +122,13 @@ the game thread and a drawn one 25 ms more, with the game waiting for it.
 - **An even rhythm** (`rhythm`): the game's thread helps to finish a picture that is late (`bands_help`); where that is not enough, exactly one of every two frames is drawn. Pictures came every 2, 3, 2... frames, and still characters seemed to shake as the view scrolled. `rhythm_set` goes back to every frame when there is time for it.
 - Log: "bottom screen as it was in N", "beside, the game's part: ... rhythm 1 of N".
 - Checked on the PC: field, forest, world map, battle and the opening movie, frame by frame against the whole drawing (`bands check`: no differences). `EGG_BAND_MS=n` makes the PC a slower host.
+
+## 00.08
+
+- **People shaking as the view scrolls** (Truce's houses and others): the real cause. The view's shift at a room's ends goes from frame to frame (`ws_sprite_lag`: a frame's sprites were placed with the shift of two frames before), and it was only moved on in the frames drawn. With frames skipped the sprites were off by the shift's change. `ws_frame_skipped` moves it on in the others. Reproduced in the forest with `EGG_BAND_MS=5` (a slow host): 3 pictures with everybody displaced, 0 now.
+- **HBlank interrupts** (`hdma_direct`): the game's software HDMA took some 200 interrupts a frame; it is done in place when nothing else is pending. 680 polls a frame to 36. `EGG_CHECK_NATIVE=1` compares it with the game's (170,000 lines, no differences); `EGG_SLOW_HDMA=1` turns it off.
+- **SDK copies and fills, `strcmp`, the movies' colour conversion** in C (`overrides.txt`, `memory.c`), and DMA by pages. Same check, no differences.
+- **Sound** mixed on core 1 (`sound` in vita.ini).
+- **The end of a picture**: one copy instead of four (`present_alone`); it took 5 ms of the game's thread.
+- **The start of a battle's frame**: `ws_hdma_bgs` was asked three times and did the dear test first (2.8 to 0.9 M instructions on the PC).
+- The game's thread in the field: about 5 to 2.2 M instructions a frame on the PC.

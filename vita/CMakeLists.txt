@@ -9,7 +9,7 @@ include("${VITASDK}/share/vita.cmake" REQUIRED)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_EXTENSIONS ON)
 
-set(CT_VERSION 00.07)
+set(CT_VERSION 00.08)
 set(EGG_DIR "" CACHE PATH "Egg of Time, patched")
 set(EGG_GEN "" CACHE PATH "Generated game code (gen/)")
 find_package(SDL3 CONFIG REQUIRED)
