@@ -269,11 +269,12 @@ void vita_gpu_draw(SDL_Renderer *ren, const GpuSet *s, int w, int h, const uint8
         sets_known[i] = 1;
         const SceGxmTextureAddrMode clamp = SCE_GXM_TEXTURE_ADDR_CLAMP, round = SCE_GXM_TEXTURE_ADDR_REPEAT;
         texture(&map_tex[i], s->vram, SCE_GXM_TEXTURE_FORMAT_U8U8_00GR, 512, 512, round);
-        texture(&vram_tex[i], s->vram, SCE_GXM_TEXTURE_FORMAT_U8_R111, 1024, 512, round);
+        /* named from alpha to red: in U8_R111 the byte is the alpha, and red, green and blue are 1 */
+        texture(&vram_tex[i], s->vram, SCE_GXM_TEXTURE_FORMAT_U8_RRRR, 1024, 512, round);
         texture(&pal_tex[i], s->pal, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, 256, 1, clamp);
         texture(&objs_tex[i], s->objs, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, GPU_W, 192, clamp);
         texture(&cpu_tex[i], s->cpu, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, GPU_W, 192, clamp);
-        texture(&curve_tex[i], curves + i * 256, SCE_GXM_TEXTURE_FORMAT_U8_R111, 256, 1, clamp);
+        texture(&curve_tex[i], curves + i * 256, SCE_GXM_TEXTURE_FORMAT_U8_RRRR, 256, 1, clamp);
     }
     memcpy(curves + i * 256, curve, 256);
     GpuVert *v = verts[i];

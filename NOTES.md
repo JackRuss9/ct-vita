@@ -161,3 +161,7 @@ the game thread and a drawn one 25 ms more, with the game waiting for it.
 
 - 00.12 compiled every shader, then showed nothing more once a new game began: `end_frame` drops a GPU picture whose scene has changed (from the field to the name entry), and left before renewing `present_alone`, which `gpu_wanted` goes by, so every later picture was made by the GPU and dropped. After a drop the next one is the CPU's (`gpu_rest`), and the bottom screen is not taken for shown. The PC build now goes the same way; it did not, which hid this.
 - A few of the GPU's pictures (1st, 30th, 200th, 1000th, each 5000th) are drawn by the CPU too and compared on the console: "gpu check" in the log, by kind of piece. Over 2% different: `gpu-got.bmp` and `gpu-want.bmp` are kept and the CPU draws from then on.
+
+## 00.14
+
+- The GPU's pictures were plain white on the console (00.12): the colour curve and the VRAM were `U8_R111` textures. GXM names a format's channels from alpha to red, so that one gives the byte as alpha and 1 in the others (vita2d's fonts use it so). `U8_RRRR` gives it in all four. The PC's test (OpenGL) has its own textures and could not see it.
