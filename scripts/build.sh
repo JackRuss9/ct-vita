@@ -21,6 +21,7 @@ if [ ! -d sdl-prefix ]; then
   curl -sSfLO "https://github.com/libsdl-org/SDL/releases/download/release-${SDL#SDL3-}/$SDL.tar.gz"
   echo "$SDL_SHA  $SDL.tar.gz" | sha256sum -c -
   tar xzf "$SDL.tar.gz"
+  patch -d "$SDL" -p1 < "$ROOT/patches/sdl-vitagxm.patch" # the GXM context lent to vita/gpu.c
   cmake -S "$SDL" -B sdl-build -G Ninja -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake" -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX="$WORK/sdl-prefix" -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST_LIBRARY=OFF
   cmake --build sdl-build && cmake --install sdl-build
@@ -30,7 +31,7 @@ if [ ! -d gen ]; then
   ./dsd rom extract --rom "$ROM" --output-path extract
   python3 -I egg/tools/recomp/recomp.py "$WORK/egg" "$WORK/gen" --extract "$WORK/extract"
 fi
-cmake -S "$ROOT/vita" -B build-vita -G Ninja -DCMAKE_BUILD_TYPE=Release -DSDL3_DIR="$WORK/sdl-prefix/lib/cmake/SDL3" \
+cmake -S "$ROOT/vita" -B build-vita -G Ninja -DCMAKE_BUILD_TYPE=Release -DSDL3_DIR="$WORK/sdl-prefix/lib/cmake/SDL3" -DVITASHARK_DIR="${VITASHARK_DIR:?vitaShaRK: a folder with its include/ and lib/, SceShaccCgExt too}" \
   -DEGG_DIR="$WORK/egg" -DEGG_GEN="$WORK/gen"
 cmake --build build-vita
 echo "$WORK/build-vita/ct.vpk"

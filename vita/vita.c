@@ -20,7 +20,7 @@ unsigned int _newlib_heap_size_user = 176u << 20;
 unsigned int sceUserMainThreadStackSize = 2u << 20;
 unsigned int _sceUserMainThreadStackSize = 2u << 20;
 
-VitaOptions vita_opt = {.beside = 1, .fast_halt = 1, .fast_mix = 1, .frame_draw = 1, .game_rate = 50, .log_fps = 5, .profile = 1, .reuse = 1, .rhythm = 1, .sound = 1, .threads = 3};
+VitaOptions vita_opt = {.beside = 1, .fast_halt = 1, .fast_mix = 1, .frame_draw = 1, .game_rate = 50, .gpu = 1, .log_fps = 5, .profile = 1, .reuse = 1, .rhythm = 1, .sound = 1, .threads = 3};
 static int core3; /* CapUnlocker gives the program the fourth core */
 
 /* ---- options ---- */
@@ -32,6 +32,7 @@ static const struct { const char *key; int *value; int lo, hi; const char *what;
     {"fast_mix", &vita_opt.fast_mix, 0, 1, "mix the layers' pixels eight at a time (NEON)"},
     {"frame_draw", &vita_opt.frame_draw, 0, 1, "draw a whole frame at once, each screen on its core"},
     {"game_rate", &vita_opt.game_rate, 5, 100, "the console's clock while the game's code runs, percent of real time"},
+    {"gpu", &vita_opt.gpu, 0, 1, "the GPU puts the top screen's layers together (needs libshacccg.suprx; the first start compiles its shaders)"},
     {"log_fps", &vita_opt.log_fps, 0, 60, "seconds between performance lines in ct.log, 0 none"},
     {"profile", &vita_opt.profile, 0, 1, "time the renderer's parts too"},
     {"reuse", &vita_opt.reuse, 0, 1, "the bottom screen is not drawn again while nothing on it changes"},

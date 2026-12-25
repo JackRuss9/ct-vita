@@ -137,3 +137,10 @@ the game thread and a drawn one 25 ms more, with the game waiting for it.
 
 - **Movies stuttering in places.** The decoder takes two or three frames' time for some pictures. Emulated time went at half the host's pace meanwhile, the sound with it, and lateness over two frames was dropped. In a movie it goes at the host's pace and up to eight frames are caught up. With `EGG_DECODE_MS=40` (a slow decoder, one picture in eight twice that) the sound's queue ran dry (0.0 ms) and the pitch went to a half; now never under 21 ms, the pitch within 1.7%.
 - The game's thread does not help with the drawing during a movie.
+
+## 00.10
+
+- **The GPU puts the top screen's layers together** (`gpu` in vita.ini; the field, the maps and battles). `runtime/gpu_lines.h`: the drawing threads no longer fetch the BGs' pixels nor mix them; for each piece of a line within which only the pixels change they write where the maps and tiles are, the scroll, the layers' order and the blending, and pieces alike on lines that follow are one. 17 to 36 quads a picture. A shader (`runtime/gpu_shader.h`, GLSL ES and Cg alike) reads a copy of the VRAM. Sprites are drawn by the CPU into a texture. Text boxes' lines, fades, affine and 256-colour BGs, the effects that `gpu_line_plain` leaves out and the screen's side columns are drawn whole by the CPU and laid as pixels.
+- `EGG_GPU=1 EGG_RENDER_CHECK=1` draws the same lists with OpenGL ES on the PC (Mesa will do; `gpu_check.c`) and compares each frame with the CPU's: no pixel differs in the field, the forest, the world map, a battle and the way into one (some 5,400 frames), 90 to 94% of the pixels by the GPU. With one bit of the shader wrong every frame differs.
+- The Vita's side: `vita/gpu.c`, eight programs (1 to 4 layers, blending or not) compiled at the first start with libshacccg.suprx and kept as `ux0:data/ct/gpu-*.gxp`; SDL lends its GXM context (`patches/sdl-vitagxm.patch`). Whatever fails is logged as `gpu: ...` and the CPU draws as before.
+- The picture is not copied by the game's thread, nor gone through the Color curve or uploaded by the display's.

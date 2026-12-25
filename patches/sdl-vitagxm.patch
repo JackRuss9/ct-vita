@@ -1,0 +1,53 @@
+--- a/src/render/vitagxm/SDL_render_vita_gxm.c
++++ b/src/render/vitagxm/SDL_render_vita_gxm.c
+@@ -1201,6 +1201,35 @@
+     return surface;
+ }
+ 
++/* ct-vita: the program draws with GXM itself, into the current render target, between these two. Flush the renderer first. */
++void VITA_GXM_ForeignPatcher(SDL_Renderer *renderer, SceGxmShaderPatcher **patcher)
++{
++    *patcher = ((VITA_GXM_RenderData *)renderer->internal)->shaderPatcher;
++}
++
++void VITA_GXM_ForeignBegin(SDL_Renderer *renderer, SceGxmContext **context, SceGxmShaderPatcher **patcher)
++{
++    VITA_GXM_RenderData *data = (VITA_GXM_RenderData *)renderer->internal;
++    StartDrawing(renderer);
++    *context = data->gxm_context;
++    *patcher = data->shaderPatcher;
++}
++
++void VITA_GXM_ForeignEnd(SDL_Renderer *renderer)
++{
++    VITA_GXM_RenderData *data = (VITA_GXM_RenderData *)renderer->internal;
++    sceGxmEndScene(data->gxm_context, NULL, NULL);
++    data->drawing = false;
++    // nothing of what was set is there any more
++    data->drawstate.texture = NULL;
++    data->drawstate.vertex_program = NULL;
++    data->drawstate.fragment_program = NULL;
++    data->drawstate.last_command = -1;
++    data->drawstate.viewport_dirty = true;
++    data->drawstate.cliprect_dirty = true;
++    data->drawstate.cliprect_enabled_dirty = true;
++}
++
+ static bool VITA_GXM_RenderPresent(SDL_Renderer *renderer)
+ {
+     VITA_GXM_RenderData *data = (VITA_GXM_RenderData *)renderer->internal;
+--- a/src/render/vitagxm/SDL_render_vita_gxm_tools.c
++++ b/src/render/vitagxm/SDL_render_vita_gxm_tools.c
+@@ -317,9 +317,9 @@
+     unsigned int depthStrideInSamples = alignedWidth;
+ 
+     // set buffer sizes for this sample
+-    const unsigned int patcherBufferSize = 64 * 1024;
+-    const unsigned int patcherVertexUsseSize = 64 * 1024;
+-    const unsigned int patcherFragmentUsseSize = 64 * 1024;
++    const unsigned int patcherBufferSize = 256 * 1024;
++    const unsigned int patcherVertexUsseSize = 128 * 1024;
++    const unsigned int patcherFragmentUsseSize = 256 * 1024;
+ 
+     // Fill SceGxmBlendInfo
+     static const SceGxmBlendInfo blend_info_none = {

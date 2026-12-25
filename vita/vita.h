@@ -23,6 +23,11 @@ void *vita_stack_alloc(size_t size, void *unused);
 void vita_stack_free(void *p, size_t size, void *unused);
 size_t vita_stack_size(void);                  /* what the next coroutine may ask for */
 
+struct SDL_Renderer;
+struct GpuSet;
+int vita_gpu_start(struct SDL_Renderer *ren); /* 0: the CPU goes on drawing */
+void vita_gpu_draw(struct SDL_Renderer *ren, const struct GpuSet *s, int w, int h, const uint8_t *curve);
+
 void vita_log_open(const char *path);
 void vita_log(const char *line);
 void vita_log_flush(void);
@@ -35,6 +40,7 @@ typedef struct VitaOptions {
     int fast_mix;   /* the usual lines' pixels eight at a time (mix_fast.h) */
     int frame_draw; /* a frame's lines drawn together at its end, each screen on its core (video_flush) */
     int game_rate;  /* emulated time while the game's code runs, percent of real time */
+    int gpu;        /* the top screen's layers put together by the GPU (gpu.c) */
     int log_fps;    /* seconds between performance lines in the log; 0 none */
     int profile;    /* the renderer's parts timed as well */
     int reuse;      /* the bottom screen not drawn again while it is the same */

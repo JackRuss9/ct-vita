@@ -9,8 +9,9 @@ include("${VITASDK}/share/vita.cmake" REQUIRED)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_EXTENSIONS ON)
 
-set(CT_VERSION 00.09)
+set(CT_VERSION 00.10)
 set(EGG_DIR "" CACHE PATH "Egg of Time, patched")
+set(VITASHARK_DIR "" CACHE PATH "vitaShaRK's include/ and lib/")
 set(EGG_GEN "" CACHE PATH "Generated game code (gen/)")
 find_package(SDL3 CONFIG REQUIRED)
 
@@ -20,7 +21,7 @@ list(FILTER RUNTIME EXCLUDE REGEX "/(discord_presence|elf_load|rom_extract|recom
 include("${EGG_GEN}/sources.cmake" OPTIONAL)
 file(GLOB GAME CONFIGURE_DEPENDS "${EGG_GEN}/*.c")
 
-add_executable(ct ${RUNTIME} ${GAME} vita.c discord_stub.c)
+add_executable(ct ${RUNTIME} ${GAME} vita.c gpu.c discord_stub.c)
 target_include_directories(ct PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" stubs "${EGG_DIR}/runtime" "${EGG_GEN}")
 target_compile_definitions(ct PRIVATE EGG_SINGLE_SCREEN=1 EGG_VERSION="vita-00.03" CT_VERSION="00.03") # the game code's: fixed, or a new version compiles it all again
 target_compile_options(ct PRIVATE -mcpu=cortex-a9 -mfpu=neon -fwrapv -fno-strict-aliasing -fno-optimize-sibling-calls)
@@ -31,10 +32,13 @@ set(DEEP ${GAME})
 list(FILTER DEEP INCLUDE REGEX "/(mobiclip_itcm_00|ov008_whole_00)\\.c$")
 set_source_files_properties(${DEEP} PROPERTIES COMPILE_OPTIONS "-O1;-w")
 set_source_files_properties("${EGG_DIR}/runtime/main.c" PROPERTIES COMPILE_DEFINITIONS "CT_RELEASE=\"${CT_VERSION}\"")
-set_source_files_properties(${RUNTIME} vita.c discord_stub.c PROPERTIES COMPILE_OPTIONS "-O2;-Wall;-Wno-unused-function")
+set_source_files_properties(${RUNTIME} vita.c gpu.c discord_stub.c PROPERTIES COMPILE_OPTIONS "-O2;-Wall;-Wno-unused-function")
+set_source_files_properties(gpu.c PROPERTIES COMPILE_OPTIONS "-O2;-Wall;-I${VITASHARK_DIR}/include")
 set_source_files_properties("${EGG_DIR}/runtime/video.c" PROPERTIES COMPILE_OPTIONS "-O3;-Wall;-Wno-unused-function")
 target_link_options(ct PRIVATE -Wl,-q -Wl,-z,nocopyreloc -Wl,--wrap=rename)
+target_link_directories(ct PRIVATE ${VITASHARK_DIR}/lib)
 target_link_libraries(ct PRIVATE SDL3::SDL3-static m
+  vitashark SceShaccCgExt SceShaccCg_stub_weak taihen_stub SceKernelDmacMgr_stub SceKernelModulemgr_stub
   SceAppMgr_stub ScePower_stub SceKernelThreadMgr_stub SceSysmem_stub SceIofilemgr_stub SceProcessmgr_stub)
 
 set(VITA_MKSFOEX_FLAGS "${VITA_MKSFOEX_FLAGS} -d ATTRIBUTE2=12")

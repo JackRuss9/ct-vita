@@ -2,8 +2,9 @@
 
 A native port of *Chrono Trigger* (Nintendo DS) to the PS Vita. It builds [Egg of Time](https://github.com/power-pudu/egg-of-time),
 the static recompilation of the game for PC, over SDL3 for the Vita. There is no emulator in it.
+Building needs vitaShaRK (its `include/` and `lib/`, in `VITASHARK_DIR`); drawing with the GPU needs `ur0:/data/libshacccg.suprx` on the console.
 
-**First version, not tried on a console yet.** What is known to work, on a PC with the same code, is in [NOTES.md](NOTES.md).
+**In progress.** It plays on the console: the opening movie, the field, the world map and battles. What changed in each version, and how it was checked, is in [NOTES.md](NOTES.md).
 
 **No game data is included, and no program either:** the program holds the game's code translated from the ROM, so everyone
 builds their own from their own dump. The ROM has to be the European one (`YQUP`, SHA-1
