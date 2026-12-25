@@ -196,3 +196,11 @@ the game thread and a drawn one 25 ms more, with the game waiting for it.
 - The warp (45 ms a picture, whole on one thread): its sprites' columns were stretched with a division for each (the A9 has none) and whole `ObjLine`s copied; a table now, by lane, so it is drawn in four bands as well. Affine BGs look a tile up once for the pixels in a row on it ("affine check" compares 40 lines of random registers a frame). `MIi_CpuClear16` in C.
 - Shaders live in ux0:data/ct/shaders/; those of 00.17 are moved there.
 - Still slow, not understood: before the warp, some 12 ms of `framestart` with the room swayed by the HDMA (150 pieces a picture).
+
+## 00.19
+
+- 00.18 on the console: 92 of 130 five-second stretches at 55 pictures a second or more, the mean 54.4. The sound was stretched in some 50 of them, nearly all where a scene changes.
+- The sound no longer goes by the game's pace. The DS has a processor for it; here the driver ran from the game's thread, so loading a room made too little sound. A "keeper" thread runs the driver's frames when under 40 ms are left to play, and the game's own next frames are left out once there are over 85 (`KEEP_LOW`, `KEEP_HIGH`, snd.c). Not for streams, the game's own movies. On a busy PC, the same three minutes: the output ran dry 49 times before, 3 with it. Log: "pieces made with the game late, N times none left". vita.ini: `keep_sound`.
+- `MI_CpuFill8`, `MI_CpuCopy8`, `MI_UncompressLZ8` and `MI_UncompressLZ16` in C, for the loads (which functions matter: seen in HctrRB's egg-of-time-vita; the code is another). `EGG_CHECK_NATIVE`: 220,000 calls, 0 differ.
+- Movies: `mods/cutscenes/<name>.mp4`, or the Steam copy's, play on SceAvPlayer (movie_hw.c, vita/movie.c), with an output port of their own for the sound. One it cannot play leaves the game's own. vita.ini: `movies`.
+- `tools/hd_movies.py` makes them from the ROM's. The DS movies are 256x142 inside black bars, 16:9, at 15 pictures a second, in YCoCg.

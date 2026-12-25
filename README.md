@@ -26,6 +26,16 @@ scripts/build.sh path/to/ct.nds   # work/build-vita/ct.vpk
 
 Saves (`.sav`), save states, settings (`eggoftime.ini`, `controls.ini`, `vita.ini`) and the log (`ct.log`) are kept in the same folder.
 
+## Optional files
+
+All of these go in `ux0:data/ct/` and come from your own copies; none is included here.
+
+| File | What it does |
+|---|---|
+| `mods/cutscenes/<name>.mp4` | A movie to play instead of the game's (`op_ds`, `m1_ds` ... `m7_ds`, `enosp1_ds`, `enosp2_ds`), with the console's own decoder: H.264 and AAC, 960x544 at best. [`tools/hd_movies.py`](tools/hd_movies.py) makes them, enlarged, from your ROM |
+| `resources.bin` | From the Steam version: its translations, Spanish among them, in System Settings > Language. The one [egg-of-time-vita](https://github.com/HctrRB/egg-of-time-vita)'s tool trims should do too |
+| `001.dat` ... `008.dat` | From the Steam version, beside `resources.bin`: its movies (1080p; not tried on the console yet) |
+
 ## Controls
 
 The buttons are where the DS has them: Circle A, Cross B, Triangle X, Square Y. Select, on the title menu or with the game paused, opens the

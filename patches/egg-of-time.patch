@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 21b69c5..bd32603 100644
+index 21b69c5..adb034b 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -114,6 +114,7 @@ set(RUNTIME_SOURCES
@@ -10,6 +10,15 @@ index 21b69c5..bd32603 100644
      runtime/gfx_font.c
      runtime/gfx_mod.c
      runtime/minimap.c
+@@ -176,7 +177,7 @@ set(RUNTIME_SOURCES
+ if(EGG_MEDIA)
+     list(APPEND RUNTIME_SOURCES runtime/movie.c runtime/music.c runtime/sound_mod.c)
+ else()
+-    list(APPEND RUNTIME_SOURCES runtime/media_stubs.c)
++    list(APPEND RUNTIME_SOURCES runtime/media_stubs.c runtime/movie_hw.c)
+ endif()
+ if(EGG_RETROACHIEVEMENTS)
+     list(APPEND RUNTIME_SOURCES runtime/cheevos.c)
 diff --git a/runtime/boot.c b/runtime/boot.c
 index 46a951c..3bfbe25 100644
 --- a/runtime/boot.c
@@ -1199,7 +1208,7 @@ index 3e183f6..cb8ff1e 100644
          for (int i = 0; i < npolys; i++) if (polys[i].translucent == pass) draw_poly(&polys[i], layers[back]);
      }
 diff --git a/runtime/main.c b/runtime/main.c
-index d33d22b..021cbd7 100644
+index d33d22b..b006cfb 100644
 --- a/runtime/main.c
 +++ b/runtime/main.c
 @@ -26,6 +26,8 @@
@@ -1314,7 +1323,7 @@ index d33d22b..021cbd7 100644
 +    rt_log("ct-vita " CT_RELEASE);
 +    vita_start();
 +    vita_gpu_shaders();
-+    { extern int spu_beside; spu_beside = vita_opt.sound; }
++    { extern int spu_beside, movie_replacements; spu_beside = vita_opt.sound, movie_replacements = vita_opt.movies; }
 +    rt_paced = vita_opt.fast_halt, rt_paced_rate = vita_opt.game_rate / 100.0;
 +#endif
  #ifdef __ANDROID__
@@ -1330,7 +1339,7 @@ index d33d22b..021cbd7 100644
      if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMEPAD)) {
          SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "SDL_Init: %s", SDL_GetError());
          return 1;
-@@ -503,7 +557,13 @@ int main(int argc, char **argv) {
+@@ -503,9 +557,20 @@ int main(int argc, char **argv) {
      cheevos_init(); /* RetroAchievements: logs in with the saved login */
      la_init(ra_active); /* Egg of Time's own achievements, while RetroAchievements is logged out */
      if (display_setting_get(SET_MODS)) gfxmod_load(); /* graphics mods: into the ROM in memory, and HD art */
@@ -1343,8 +1352,15 @@ index d33d22b..021cbd7 100644
 +#endif
      st_init(); /* the Steam translation, when chosen: the game's text files rebuilt in the ROM in memory */
      spu_open_output();
++#ifdef __vita__
++    if (rt_paced && vita_opt.keep_sound) snd_keep_start();
++#else
++    if (rt_paced && getenv("EGG_KEEP_SOUND")) snd_keep_start();
++#endif
      /* A resume state: ask the player first (not when a test loads its own state) */
-@@ -514,7 +574,7 @@ int main(int argc, char **argv) {
+     resume_init();
+     if (!getenv("EGG_LOAD_STATE") && !resume_offer(auto_keys)) return 1;
+@@ -514,7 +579,7 @@ int main(int argc, char **argv) {
      SDL_PropertiesID props = SDL_CreateProperties();
      SDL_SetPointerProperty(props, SDL_PROP_THREAD_CREATE_ENTRY_FUNCTION_POINTER, (void *)game_thread);
      SDL_SetStringProperty(props, SDL_PROP_THREAD_CREATE_NAME_STRING, "arm9");
@@ -1353,7 +1369,7 @@ index d33d22b..021cbd7 100644
      SDL_Thread *t = SDL_CreateThreadWithProperties(props);
      SDL_DestroyProperties(props);
      if (!t) {
-@@ -554,7 +614,8 @@ int main(int argc, char **argv) {
+@@ -554,7 +619,8 @@ int main(int argc, char **argv) {
      Beat frame_beat = {0}, present_beat = {0};
      uint64_t present_period = SDL_NS_PER_SECOND / 60, presented_t = 0;
      /* EGG_LOG_FPS=1: log window frames and game frames (VBlanks) per second. */
@@ -1363,7 +1379,7 @@ index d33d22b..021cbd7 100644
      Uint64 fps_at = SDL_GetTicks() + 1000, game_frames = rt_frame_count, drawn_from = 0; /* drawn: frames not skipped */
      /* Holding Exit game's key or button for EXIT_HOLD_MS quits. The message waits, as that button can also be pressed
       * (the gamepad's SELECT). */
-@@ -657,6 +718,25 @@ int main(int argc, char **argv) {
+@@ -657,6 +723,25 @@ int main(int argc, char **argv) {
              }
          }
          uint32_t autok = auto_keys(SDL_GetTicks());
@@ -1389,7 +1405,7 @@ index d33d22b..021cbd7 100644
          uint32_t pad_act = vpad_actions(); /* the virtual pad's extra buttons: as F5, F7, F1, fast forward */
          if (pad_act & ~pad_prev & VPAD_SAVE) rt_state_request = RT_STATE_SAVE;
          if (pad_act & ~pad_prev & VPAD_LOAD) sysmenu_ask_load(); /* asked first, Yes or No (a thumb may land on it) */
-@@ -668,7 +748,7 @@ int main(int argc, char **argv) {
+@@ -668,7 +753,7 @@ int main(int argc, char **argv) {
              rt_state_request = RT_STATE_LOAD;
          }
          if (autok & ~auto_prev & AUTO_REBOOT) rt_state_request = RT_STATE_REBOOT;
@@ -1398,7 +1414,7 @@ index d33d22b..021cbd7 100644
          if (autok & ~auto_prev & AUTO_LAYOUT) display_key(SDL_SCANCODE_F2);
          if (autok & ~auto_prev & AUTO_SWAP) display_key(SDL_SCANCODE_F3);
          if (autok & ~auto_prev & AUTO_FILTER) display_key(SDL_SCANCODE_F4);
-@@ -921,6 +1001,8 @@ int main(int argc, char **argv) {
+@@ -921,6 +1006,8 @@ int main(int argc, char **argv) {
                  rep_prev = in_keys;
              }
          }
@@ -1407,7 +1423,7 @@ index d33d22b..021cbd7 100644
          static uint32_t menu_keys_prev;
          static int was_capturing; /* a key bound in Controls (this frame's or the last's) is not a section step */
          int capturing = controls_capturing();
-@@ -943,8 +1025,10 @@ int main(int argc, char **argv) {
+@@ -943,8 +1030,10 @@ int main(int argc, char **argv) {
              shown_serial = serial;
              shown_t = frame_t;
              frame_t = beat(&frame_beat, frame_t, game_period);
@@ -1418,7 +1434,7 @@ index d33d22b..021cbd7 100644
              if (cam_cut || !display_camera_smoothing()) {
                  glide_x = glide_y = (Glide){0};
              } else {
-@@ -963,16 +1047,39 @@ int main(int argc, char **argv) {
+@@ -963,16 +1052,42 @@ int main(int argc, char **argv) {
          float lag_x = display_camera_smoothing() ? glide_lag(&glide_x, now_ns) : 0;
          float lag_y = display_camera_smoothing() ? glide_lag(&glide_y, now_ns) : 0;
          if (sysmenu_is_open()) new_frame = 1; /* the layer over the game redrawn (display.c) */
@@ -1450,6 +1466,9 @@ index d33d22b..021cbd7 100644
 +            show_ns[0] = show_ns[1] = 0, show_new = 0;
 +            extern unsigned snd_stretched;
 +            static unsigned stretched_before;
++            extern unsigned snd_kept, spu_dry;
++            static unsigned kept_before, dry_before;
++            if (snd_kept != kept_before || spu_dry != dry_before) rt_log("sound: %u pieces made with the game late, %u times none left", snd_kept - kept_before, spu_dry - dry_before), kept_before = snd_kept, dry_before = spu_dry;
 +            if (snd_stretched != stretched_before) rt_log("sound: %u pieces stretched", snd_stretched - stretched_before), stretched_before = snd_stretched;
              drawn_from = shown_serial;
              presented = 0;
@@ -1459,7 +1478,7 @@ index d33d22b..021cbd7 100644
          }
          /* Framerate: pace the window's frames (the game runs on its own clock). */
          uint64_t frame_ns = display_frame_ns();
-@@ -1028,6 +1135,7 @@ int main(int argc, char **argv) {
+@@ -1028,6 +1143,7 @@ int main(int argc, char **argv) {
      }
      /* SDL_Quit frees what the game thread uses (the audio stream, ...): stop it first. If it does not stop
       * (code that never polls), the end of the process cleans up instead. */
@@ -1467,8 +1486,48 @@ index d33d22b..021cbd7 100644
      if (!SDL_GetAtomicInt(&game_finished)) resume_on_leave(); /* where the player was, for the next start */
      rt_state_wait_written(3000); /* a save state being written is finished first */
      if (SDL_GetAtomicInt(&game_finished) || rt_stop_game(1000)) SDL_Quit();
+diff --git a/runtime/media_stubs.c b/runtime/media_stubs.c
+index f5f6573..818751a 100644
+--- a/runtime/media_stubs.c
++++ b/runtime/media_stubs.c
+@@ -1,33 +1,11 @@
+-/* Built instead of movie.c, music.c and sound_mod.c without FFmpeg (EGG_MEDIA=OFF): no movie, music or sound mods;
+- * the game's own cutscenes, music and sounds play. */
++/* Built instead of movie.c, music.c and sound_mod.c without FFmpeg (EGG_MEDIA=OFF): no music or sound mods; the
++ * game's own play (its movies: movie_hw.c). */
+ #include <math.h>
+ 
+-#include "dispatch.h"
+-#include "movie.h"
+ #include "rt.h"
+ #include "sdat.h"
+ #include "sound.h"
+ 
+-int movie_draw(SDL_Renderer *ren) {
+-    (void)ren;
+-    return 0;
+-}
+-/* The game's movie players (overrides.txt): the originals, marked as playing (movie_running). */
+-static SDL_AtomicInt game_playing;
+-int movie_running(void) { return SDL_GetAtomicInt(&game_playing); }
+-void movie_reset(void) { SDL_SetAtomicInt(&game_playing, 0); }
+-void rt_movie_play(CPU *cpu) {
+-    SDL_SetAtomicInt(&game_playing, 1);
+-    rt_call_wrapped(cpu, "ov017", 0x02198d20u);
+-    SDL_SetAtomicInt(&game_playing, 0);
+-}
+-void rt_movie_play_scene(CPU *cpu) {
+-    movie_theater_start();
+-    SDL_SetAtomicInt(&game_playing, 1);
+-    rt_call_wrapped(cpu, "ov017", 0x02198da0u);
+-    SDL_SetAtomicInt(&game_playing, 0);
+-}
+-
+ /* Without media nothing is replaced, but which players play a BGM is still known (the ROM's sound archive names
+  * them): Fast forward music at Normal speed keeps those at their pitch (snd.c). Without it, nothing was a BGM and
+  * the music sped up whatever the setting (Android). */
 diff --git a/runtime/memory.c b/runtime/memory.c
-index 5c3e701..735d28e 100644
+index 5c3e701..248ded5 100644
 --- a/runtime/memory.c
 +++ b/runtime/memory.c
 @@ -1,5 +1,10 @@
@@ -1508,7 +1567,7 @@ index 5c3e701..735d28e 100644
      if ((a >> 24) == 0x04) io_write(a, v, 2);
  }
  void rt_w8_slow(uint32_t a, uint32_t v) {
-@@ -85,6 +99,166 @@ void rt_w8_slow(uint32_t a, uint32_t v) {
+@@ -85,6 +99,231 @@ void rt_w8_slow(uint32_t a, uint32_t v) {
      if (region == 0x04) io_write(a, v, 1);
  }
  
@@ -1622,6 +1681,71 @@ index 5c3e701..735d28e 100644
 +void rt_sdk_fill32(CPU *cpu) { sdk_fill(cpu, 0x020097c8u); }
 +void rt_sdk_fill_fast(CPU *cpu) { sdk_fill(cpu, 0x020097f4u); }
 +
++static int main_span(uint32_t a, uint32_t n) { /* n bytes of main RAM from a, in one piece */
++    return (a >> 24) == 2 && (a & (RT_MAIN_RAM_SIZE - 1)) + (uint64_t)n <= RT_MAIN_RAM_SIZE && (a + n <= rt_dtcm_base || a >= rt_dtcm_base + RT_DTCM_SIZE);
++}
++
++/* Byte fills and copies: in main RAM (elsewhere the original writes halfwords, reading what is beside the ends). */
++void rt_sdk_fill8(CPU *cpu) { /* r0 where, r1 the value, r2 bytes */
++    uint32_t dst = R[0], v = R[1], n = R[2];
++    if (!main_span(dst, n)) { rt_call_wrapped(cpu, "main", 0x02009894u); return; }
++    memset(rt_main_ram + (dst & (RT_MAIN_RAM_SIZE - 1)), (int)(v & 0xFF), n);
++    if (native_check()) native_compare(cpu, "main", 0x02009894u, dst, n);
++}
++void rt_sdk_copy8(CPU *cpu) { /* r0 from, r1 to, r2 bytes */
++    uint32_t src = R[0], dst = R[1], n = R[2];
++    if (!main_span(src, n) || !main_span(dst, n) || (src < dst + n && dst < src + n)) { rt_call_wrapped(cpu, "main", 0x02009928u); return; }
++    memcpy(rt_main_ram + (dst & (RT_MAIN_RAM_SIZE - 1)), rt_main_ram + (src & (RT_MAIN_RAM_SIZE - 1)), n);
++    if (native_check()) native_compare(cpu, "main", 0x02009928u, dst, n);
++}
++
++/* LZ77, as the BIOS's and the longer form (0x11): r0 the packed data, r1 where. Unpacked beside, then put in place. The
++ * original when the data is not in main RAM, runs into its own output, or points before its start. */
++static void sdk_unpack(CPU *cpu, uint32_t addr) {
++    static uint8_t *room;
++    static uint32_t room_size;
++    uint32_t src = R[0], dst = R[1], head = main_span(src, 4) ? rt_r32(src) : 0, size = head >> 8, at = 0;
++    if (!size || (src & 3) || (dst & 1) || (dst >> 24) == 4 || (addr == 0x02009a60u && (dst >> 24) != 2)) goto original;
++    if (size + 280 > room_size) {
++        uint8_t *more = realloc(room, size + 280);
++        if (!more) goto original;
++        room = more, room_size = size + 280;
++    }
++    const uint32_t from = src & (RT_MAIN_RAM_SIZE - 1);
++    const uint8_t *p = rt_main_ram + from + 4, *end = rt_main_ram + RT_MAIN_RAM_SIZE - 40;
++    const int longer = (head & 15) != 0;
++    while (at < size) {
++        if (p > end) goto original;
++        uint32_t flags = *p++;
++        for (int i = 0; i < 8 && at < size; i++, flags <<= 1) {
++            if (!(flags & 0x80)) { room[at++] = *p++; continue; }
++            uint32_t b = *p++, len = (b >> 4) + 3;
++            if (longer) {
++                if (b >> 4 > 1) len = (b >> 4) + 1;
++                else if (b >> 4 == 0) len = ((b & 15) << 4) + 0x11, b = *p++, len += b >> 4;
++                else len = ((b & 15) << 12) + 0x111, len += (uint32_t)*p++ << 4, b = *p++, len += b >> 4;
++            }
++            uint32_t back = ((b & 15) << 8 | *p++) + 1;
++            if (back > at) goto original;
++            len = SDL_min(len, size - at);
++            uint8_t *to = room + at;
++            at += len;
++            if (back >= len) memcpy(to, to - back, len);
++            else while (len--) *to = *(to - back), to++;
++        }
++    }
++    uint32_t used = (uint32_t)(p - (rt_main_ram + from));
++    if (!main_span(src, used) || ((dst >> 24) == 2 && src < dst + size && dst < src + used)) goto original;
++    if (size & 1 && (dst >> 24) != 2) goto original; /* what the last halfword's other half holds is the original's */
++    mem_put(dst, room, size);
++    if (native_check()) native_compare(cpu, "main", addr, dst, size);
++    return;
++original:
++    rt_call_wrapped(cpu, "main", addr);
++}
++void rt_sdk_unpack8(CPU *cpu) { sdk_unpack(cpu, 0x02009a60u); }
++void rt_sdk_unpack16(CPU *cpu) { sdk_unpack(cpu, 0x02009b40u); }
++
 +void rt_sdk_strcmp(CPU *cpu) {
 +    uint32_t a = R[0], b = R[1], x, y;
 +    do x = rt_r8(a++), y = rt_r8(b++); while (x == y && x);
@@ -1675,7 +1799,7 @@ index 5c3e701..735d28e 100644
  void memory_power_on(void) {
      memset(rt_main_ram, 0, sizeof rt_main_ram);
      memset(rt_dtcm, 0, sizeof rt_dtcm);
-@@ -94,6 +268,7 @@ void memory_power_on(void) {
+@@ -94,6 +333,7 @@ void memory_power_on(void) {
      memset(rt_palette, 0, sizeof rt_palette);
      memset(rt_oam, 0, sizeof rt_oam);
      memset(rt_vram, 0, sizeof rt_vram);
@@ -2040,6 +2164,269 @@ index 0000000..6fe4f81
 +    if (slow_from >= 0) mix_slow(ctx, worker, chunk, slow_from, x1);
 +    if (render_profile) mix_fast_px += fast, mix_slow_px += (uint32_t)(x1 - x0) - fast; /* several threads add: about right */
 +}
+diff --git a/runtime/movie_hw.c b/runtime/movie_hw.c
+new file mode 100644
+index 0000000..dc311ca
+--- /dev/null
++++ b/runtime/movie_hw.c
+@@ -0,0 +1,238 @@
++/* Movie mods without FFmpeg, on a console's own video player (movie_hw.h): an MP4 (H.264, AAC) in mods/cutscenes named
++ * after the ROM's movie plays in its place, or the Steam copy's (movie.c tells more: the same names, the same skipping, the
++ * same going on of a scene's bottom screen). The player has threads and a clock of its own, so the sound does not depend
++ * on the game's pace. A file it cannot play leaves the game's own movie. */
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "dispatch.h"
++#include "display.h"
++#include "movie.h"
++#include "movie_hw.h"
++#include "recomp.h"
++#include "rt.h"
++#include "single_screen.h"
++#include "steam_edges.h"
++#include "ui_text.h"
++
++#define SKIPPED_FLAG GAME_ADDR(0x0207b3d0u, 0x0207b3f0u) /* as in movie.c */
++#define BOTTOM_BRIGHT 0x0400106cu
++#define INTRO_FRAME 0x02199930u
++#define FIRST_FRAME_MS 6000 /* no picture by then: it cannot be played */
++#define STALL_MS 6000       /* the clock still for so long: given up */
++
++int movie_replacements = 1; /* 0: the game's own always */
++static SDL_Mutex *lock;     /* the player, between the game's thread and the display's */
++static int playing;         /* under lock */
++static int frames;          /* pictures shown of this movie */
++static SDL_AtomicInt running;
++
++int movie_running(void) { return SDL_GetAtomicInt(&running); }
++void movie_reset(void) { SDL_SetAtomicInt(&running, 0); }
++
++int movie_draw(SDL_Renderer *ren) {
++    static SDL_Texture *tex;
++    static int tex_w, tex_h;
++    if (!lock) return 0;
++    SDL_LockMutex(lock);
++    int on = playing;
++    HwFrame f;
++    if (on && hw_movie_frame(&f)) {
++        if (!tex || tex_w != f.w || tex_h != f.h) {
++            if (tex) SDL_DestroyTexture(tex);
++            SDL_PropertiesID p = SDL_CreateProperties();
++            SDL_SetNumberProperty(p, SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER, SDL_PIXELFORMAT_NV12);
++            SDL_SetNumberProperty(p, SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER, SDL_TEXTUREACCESS_STREAMING);
++            SDL_SetNumberProperty(p, SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, f.w);
++            SDL_SetNumberProperty(p, SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, f.h);
++            SDL_SetNumberProperty(p, SDL_PROP_TEXTURE_CREATE_COLORSPACE_NUMBER, SDL_COLORSPACE_BT709_LIMITED);
++            tex = SDL_CreateTextureWithProperties(ren, p);
++            SDL_DestroyProperties(p);
++            tex_w = f.w, tex_h = f.h;
++            if (!tex) rt_log("movie: cannot create a %dx%d texture: %s", f.w, f.h, SDL_GetError());
++            else SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_LINEAR);
++        }
++        if (tex) SDL_UpdateNVTexture(tex, NULL, f.luma, f.pitch, f.chroma, f.pitch);
++        frames++;
++    }
++    int any = frames > 0;
++    SDL_UnlockMutex(lock);
++    if (!on) return 0;
++    SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
++    SDL_RenderClear(ren);
++    if (any && tex) {
++        int ow, oh;
++        SDL_GetCurrentRenderOutputSize(ren, &ow, &oh);
++        float w = (float)ow, h = w * tex_h / tex_w;
++        if (h > oh) h = (float)oh, w = h * tex_w / tex_h;
++        if (oh - h < 6) h = (float)oh; /* 540 lines of 544: the whole screen */
++        SDL_RenderTexture(ren, tex, NULL, &(SDL_FRect){(ow - w) / 2, (oh - h) / 2, w, h});
++    }
++    return 1;
++}
++
++/* ---- the game's thread ---- */
++
++typedef struct Scene { CPU *cpu; uint32_t frame, data; uint16_t count; uint64_t vblank; } Scene;
++
++static void scene_tick(Scene *s) { /* a scene's movie: its callback each VBlank, for the bottom screen */
++    if (!s) return;
++    rt_poll(s->cpu);
++    if (rt_frame_count == s->vblank) return;
++    s->vblank = rt_frame_count;
++    rt_call_game(s->cpu, s->frame, s->count++, s->data, 0);
++}
++
++/* 0: it could not be played. */
++static int play_file(const char *path, SDL_IOStream *steam, uint32_t skip_keys, Scene *scene) {
++    if (!lock) lock = SDL_CreateMutex();
++    if (!hw_movie_open(path, steam)) {
++        rt_log("movie: cannot play %s", path);
++        return 0;
++    }
++    SDL_LockMutex(lock);
++    playing = 1, frames = 0;
++    SDL_UnlockMutex(lock);
++    uint32_t keys = rt_keys;
++    int touch = rt_touch_down, skipped = 0, failed = 0;
++    Uint64 start = SDL_GetTicks(), moved = start;
++    double at = 0;
++    while (!skipped) {
++        uint32_t k = rt_keys;
++        int t = rt_touch_down;
++        skipped = ((k & ~keys) & skip_keys) || (t && !touch);
++        keys = k, touch = t;
++        hw_movie_volume(display_music_volume());
++        Uint64 now = SDL_GetTicks();
++        double time = hw_movie_time();
++        if (time != at) at = time, moved = now;
++        SDL_LockMutex(lock);
++        int seen = frames;
++        SDL_UnlockMutex(lock);
++        if (!seen && now - start > FIRST_FRAME_MS) failed = 1;
++        if (!hw_movie_active() && now - start > 500) failed |= !seen, moved = 0;
++        if (failed || now - moved > STALL_MS) break;
++        scene_tick(scene);
++        SDL_Delay(4);
++    }
++    SDL_LockMutex(lock);
++    playing = 0;
++    int seen = frames;
++    hw_movie_close();
++    SDL_UnlockMutex(lock);
++    rt_log("movie: %s %s after %.1f s, %d pictures", path, failed ? "failed" : skipped ? "skipped" : "ended", at, seen);
++    if (skipped) rt_w8(SKIPPED_FLAG, 1);
++    return !failed;
++}
++
++static const struct { const char *ds, *steam; } steam_movies[] = {
++    {"op_ds", "001"}, {"m2_ds", "002"}, {"m3_ds", "003"}, {"m4_ds", "004"}, {"m5_ds", "005"}, {"m6_ds", "006"},
++    {"m7_ds", "007"}, {"enosp1_ds", "008"},
++};
++
++/* The file for the game's movie at `path` (in its memory): the mods folder's, else the Steam copy's. */
++static int replacement(uint32_t path, char *out, size_t n, SDL_IOStream **steam) {
++    char name[64];
++    size_t len = 0;
++    for (uint8_t c; len < sizeof name - 1 && (c = (uint8_t)rt_r8(path + (uint32_t)len)) != 0; len++) name[len] = (char)c;
++    name[len] = 0;
++#ifndef __vita__
++    const char *other = getenv("EGG_MOVIE"); /* tests, tools/hd_movies.py: this one instead */
++    if (other) {
++        len = (size_t)snprintf(name, sizeof name, "/movie/%s.mods", other);
++        for (size_t i = 0; i <= len; i++) rt_w8(path + (uint32_t)i, (uint8_t)name[i]);
++    }
++#endif
++    const char *base = strrchr(name, '/') ? strrchr(name, '/') + 1 : name;
++    char *dot = strrchr(name, '.');
++    if (dot && dot > base) *dot = 0;
++    *steam = NULL;
++    if (!movie_replacements) return 0;
++    SDL_PathInfo info;
++    snprintf(out, n, "%smods/cutscenes/%s.mp4", rt_data_dir(), base);
++    if (SDL_GetPathInfo(out, &info) && info.type == SDL_PATHTYPE_FILE) return 1;
++    rt_log("movie: %s, the game's own", base);
++    if (!se_available()) return 0;
++    for (size_t i = 0; i < SDL_arraysize(steam_movies); i++) {
++        if (strcmp(base, steam_movies[i].ds)) continue;
++        int subtitled = !strcmp(steam_movies[i].steam, "007") && ui_game_language() != LANGUAGE_ID_JAPANESE;
++        snprintf(out, n, "%s%s.dat", steam_movies[i].steam, subtitled ? "-en" : "");
++        if ((*steam = se_open(out))) return 1;
++        snprintf(out, n, "%s.dat", steam_movies[i].steam);
++        return subtitled && (*steam = se_open(out));
++    }
++    return 0;
++}
++
++static void done(void) {
++    SDL_SetAtomicInt(&running, 0);
++#ifndef __vita__
++    if (getenv("EGG_MOVIE")) rt_log("movie: end"), exit(0);
++#endif
++}
++
++void rt_movie_play(CPU *cpu) {
++    char path[1024];
++    SDL_IOStream *steam;
++    SDL_SetAtomicInt(&running, 1);
++    if (cpu->resume_pc || !replacement(R[0], path, sizeof path, &steam) || !play_file(path, steam, KEY_START | ss_movie_skip_keys(), NULL))
++        rt_call_wrapped(cpu, "ov017", 0x02198d20u);
++    done();
++}
++
++static void play_scene(CPU *cpu) {
++    char path[1024];
++    SDL_IOStream *steam;
++    if (cpu->resume_pc || !replacement(R[0], path, sizeof path, &steam)) {
++        rt_call_wrapped(cpu, "ov017", 0x02198da0u);
++        return;
++    }
++    uint32_t args[4] = {R[0], R[1], R[2], R[3]}, data = rt_r32(R[13]);
++    if (args[1]) rt_call_game(cpu, args[1], 0, data, 0);
++    uint32_t skip_keys = args[2] == INTRO_FRAME ? 0xFFFu : KEY_START | ss_movie_skip_keys();
++    uint16_t bright = (uint16_t)rt_r16(BOTTOM_BRIGHT);
++    rt_w16(BOTTOM_BRIGHT, 0);
++    Scene scene = {cpu, args[2], data, 0, rt_frame_count};
++    int played = play_file(path, steam, skip_keys, args[2] ? &scene : NULL);
++    rt_w16(BOTTOM_BRIGHT, bright);
++    if (args[3]) rt_call_game(cpu, args[3], 0, data, 0);
++    if (!played) {
++        for (int i = 0; i < 4; i++) R[i] = args[i];
++        rt_call_wrapped(cpu, "ov017", 0x02198da0u);
++    }
++}
++
++void rt_movie_play_scene(CPU *cpu) {
++    movie_theater_start();
++    SDL_SetAtomicInt(&running, 1);
++    play_scene(cpu);
++    done();
++}
++
++#ifndef __vita__
++/* No player here. EGG_MOVIE_TEST=<seconds>: a made-up one, a moving pattern, to test the rest. */
++static Uint64 test_from;
++static double test_for;
++int hw_movie_open(const char *path, SDL_IOStream *steam) {
++    (void)path;
++    if (steam) SDL_CloseIO(steam);
++    test_for = getenv("EGG_MOVIE_TEST") ? atof(getenv("EGG_MOVIE_TEST")) : 0;
++    test_from = SDL_GetTicks();
++    return test_for > 0;
++}
++double hw_movie_time(void) { return (double)(SDL_GetTicks() - test_from) / 1000; }
++int hw_movie_active(void) { return hw_movie_time() < test_for; }
++int hw_movie_frame(HwFrame *f) {
++    static uint8_t luma[544][960], chroma[272][960];
++    static int last = -1;
++    int n = (int)(hw_movie_time() * 15);
++    if (n == last || test_for > 90) return 0; /* longer than any: a file that gives no picture */
++    last = n;
++    for (int y = 0; y < 544; y++) for (int x = 0; x < 960; x++) luma[y][x] = (uint8_t)(x + y + n * 4), chroma[y / 2][x] = (uint8_t)(x & 1 ? y / 2 : x / 4);
++    *f = (HwFrame){luma[0], chroma[0], 960, 544, 960};
++    return 1;
++}
++void hw_movie_volume(float v) { (void)v; }
++void hw_movie_close(void) {}
++#endif
+diff --git a/runtime/movie_hw.h b/runtime/movie_hw.h
+new file mode 100644
+index 0000000..fea2a92
+--- /dev/null
++++ b/runtime/movie_hw.h
+@@ -0,0 +1,13 @@
++/* A console's own video player, for movie_hw.c (the Vita's: vita/movie.c). */
++#pragma once
++#include <SDL3/SDL.h>
++
++typedef struct HwFrame { const uint8_t *luma, *chroma; int w, h, pitch; } HwFrame; /* NV12, BT.709 */
++
++/* Starts playing the file; steam: a Steam movie, open, each byte to be XORed with 0xFF - its offset % 256. 0: cannot. */
++int hw_movie_open(const char *path, SDL_IOStream *steam);
++int hw_movie_active(void);          /* 0: it ended, or gave up */
++int hw_movie_frame(HwFrame *f);     /* 1: a picture whose time has come (good until the next call) */
++double hw_movie_time(void);         /* seconds played */
++void hw_movie_volume(float v);
++void hw_movie_close(void);
 diff --git a/runtime/resume.c b/runtime/resume.c
 index 2007524..95b1a29 100644
 --- a/runtime/resume.c
@@ -2635,10 +3022,10 @@ index c33af0d..0e133d7 100644
   * shown alone, except on Android, where the row is shown and Game Mode is the player's (the one-screen DS-mode
   * battle interface). With both screens shown, the game's Game Mode is the player's. */
 diff --git a/runtime/snd.c b/runtime/snd.c
-index 518d0a1..f38ab9b 100644
+index 518d0a1..1afeb98 100644
 --- a/runtime/snd.c
 +++ b/runtime/snd.c
-@@ -857,11 +857,42 @@ static uint16_t bgm_channels(void) {
+@@ -857,11 +857,45 @@ static uint16_t bgm_channels(void) {
   * and output by emulated time ran short of the device's rate, its queue running dry every 0.6 s (the music
   * stuttered). With Fast forward sound at Music only, the other channels are muted meanwhile. The
   * music's channels play at the Music volume, the others at the Effects volume. */
@@ -2647,6 +3034,8 @@ index 518d0a1..f38ab9b 100644
 + * sound: an alarm fills its buffer as it is played) goes slower as a whole, or it would run past what is written. */
 +double spu_queued(void);
 +extern double spu_pitch;
++unsigned snd_kept;      /* driver frames made while the game was late (log) */
++static int keeping;     /* the keeper runs (snd_keep_start) */
 +unsigned snd_stretched; /* driver frames made longer (log) */
 +static double stretch(void) {
 +    static double k = 1, level = 0.045, need = 1; /* streams: the queue's average, and the stretch it has shown to need */
@@ -2665,6 +3054,7 @@ index 518d0a1..f38ab9b 100644
 +        return k;
 +    }
 +    level = 0.045, need = 1;
++    if (keeping) return k = spu_pitch = 1; /* the keeper sees to it */
 +    k += (want - k) * 0.25;
 +    spu_pitch = 1;
 +    if (k < 1.02) return 1;
@@ -2682,15 +3072,84 @@ index 518d0a1..f38ab9b 100644
      float music_gain = display_music_volume(), effects_gain = display_effects_volume();
      if (speed > 1 && display_setting_get(SET_FF_SOUND) == FF_SOUND_MUSIC) effects_gain = 0;
      if (speed == 1 || display_setting_get(SET_FF_MUSIC) != FF_MUSIC_NORMAL) {
-@@ -1053,6 +1084,7 @@ static void command(uint32_t id, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t
+@@ -1052,7 +1086,76 @@ static void command(uint32_t id, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t
+     }
  }
  
++/* The console's sound has a processor of its own, and goes on at its pace whatever the game's does. Here the driver
++ * went by the game's: loading a room, or in a scene the host is slow for, too little sound was made, and it was
++ * stretched or stuttered. The keeper is that processor: when little is left to play, because the game is late, it runs
++ * the driver's frames itself, the game's next ones left out once there is more than enough. Not for streams (a
++ * movie's sound), which the game writes as they are played. What both use is under a lock. */
++#define KEEP_LOW 0.040  /* seconds left to play: less, and the keeper makes more */
++#define KEEP_HIGH 0.085 /* more, and the game's own frame makes none */
++#define KEEP_MAX 400    /* frames in a row without the game's: two seconds, and it has stopped */
++static SDL_Mutex *keep_lock;
++static int keep_led, keep_run; /* the game has made a frame since the last hold; the keeper's since the game's last */
++
++static int streaming(void) {
++    for (int i = 0; i < SND_ALARMS; i++) if (alarms[i].active && alarms[i].period) return 1;
++    return 0;
++}
++
++static int SDLCALL keeper_main(void *arg) {
++    (void)arg;
++#ifdef __vita__
++    void vita_thread_setup(const char *what);
++    vita_thread_setup("keeper");
++#endif
++    for (;;) {
++        SDL_Delay(4);
++        if (spu_queued() >= KEEP_LOW) continue;
++        SDL_LockMutex(keep_lock);
++        for (int n = 0; n < 4 && keep_led && keep_run < KEEP_MAX && sched_speed() == 1 && !streaming(); n++) {
++            snd_frame();
++            spu_sync();
++            snd_kept++, keep_run++;
++            if (spu_queued() >= KEEP_LOW) break;
++        }
++        SDL_UnlockMutex(keep_lock);
++    }
++    return 0;
++}
++
++void snd_keep_start(void) {
++    if (keep_lock || !(keep_lock = SDL_CreateMutex())) return;
++    SDL_Thread *t = SDL_CreateThread(keeper_main, "sound keeper", NULL);
++    if (t) SDL_DetachThread(t), keeping = 1;
++}
++
++void snd_keep_hold(void) {
++    SDL_LockMutex(keep_lock);
++    keep_led = 0;
++    SDL_UnlockMutex(keep_lock);
++}
++
++/* The game's driver frame. */
++static void led_frame(void) {
++    if (!keeping) {
++        snd_frame();
++        return;
++    }
++    SDL_LockMutex(keep_lock);
++    double left = spu_queued();
++    keep_led = 1, keep_run = 0;
++    if (left < KEEP_HIGH || left >= 1 || sched_speed() != 1 || streaming()) snd_frame();
++    SDL_UnlockMutex(keep_lock);
++}
++
++static void command_list(uint32_t list);
  void snd_command_list(uint32_t list) {
++    SDL_LockMutex(keep_lock);
++    command_list(list);
++    SDL_UnlockMutex(keep_lock);
++}
++static void command_list(uint32_t list) {
 +    spu_sync();
      if (log_snd < 0) log_snd = getenv("EGG_LOG_PXI") != NULL;
      for (uint32_t c = list; c; c = rt_r32(c)) {
          uint32_t id = rt_r32(c + 4), a0 = rt_r32(c + 8), a1 = rt_r32(c + 12), a2 = rt_r32(c + 16), a3 = rt_r32(c + 20);
-@@ -1067,6 +1099,9 @@ void snd_command_list(uint32_t list) {
+@@ -1067,6 +1170,9 @@ void snd_command_list(uint32_t list) {
  }
  
  void snd_update(uint64_t now) {
@@ -2700,8 +3159,31 @@ index 518d0a1..f38ab9b 100644
      for (int i = 0; i < SND_ALARMS; i++) {
          SndAlarm *a = &alarms[i];
          if (!a->active || now < a->next) continue;
+@@ -1081,12 +1187,13 @@ void snd_update(uint64_t now) {
+     if (frame_next == 0) frame_next = now;
+     if (now > frame_next + 32ull * SND_FRAME_CYCLES) frame_next = now; /* host stall: skip the missed time */
+     while (now >= frame_next) {
+-        snd_frame();
++        led_frame();
+         frame_next += SND_FRAME_CYCLES;
+     }
+ }
+ 
+ void snd_reset(void) {
++    snd_keep_hold();
+     if (!dsq[0]) init_tables();
+     memset(ex, 0, sizeof ex);
+     memset(ex_mod, 0, sizeof ex_mod);
+@@ -1102,6 +1209,7 @@ void snd_reset(void) {
+ }
+ 
+ void snd_state(RtStateIO *s) {
++    snd_keep_hold();
+     RT_STATE(s, ex);
+     RT_STATE(s, tracks);
+     RT_STATE(s, players);
 diff --git a/runtime/sound.h b/runtime/sound.h
-index dbd6d9e..f0d07f6 100644
+index dbd6d9e..b91945a 100644
 --- a/runtime/sound.h
 +++ b/runtime/sound.h
 @@ -39,6 +39,8 @@ extern SpuMod spu_mod[SPU_CHANNELS];
@@ -2713,11 +3195,20 @@ index dbd6d9e..f0d07f6 100644
  void spu_start(int ch);        /* key on: restart playback with the channel's current settings */
  /* Game thread: mix this much output (host time) and queue it. Fast forward: channels play `speed` times faster
   * (higher), except those in `normal`; the music mods play music_speed times faster. Channels in `music` and the music
+@@ -46,6 +48,8 @@ void spu_start(int ch);        /* key on: restart playback with the channel's cu
+ void spu_render(double seconds, int speed, uint16_t normal, uint16_t music, float music_gain, float effects_gain,
+                 int music_speed);
+ 
++void snd_keep_start(void); /* paced: the driver's own thread, for when the game is late (snd.c) */
++void snd_keep_hold(void);  /* it does nothing until the game's next driver frame */
+ void snd_reset(void);
+ void snd_command_list(uint32_t list); /* ARM9 -> ARM7 SOUND message: linked list of SNDCommand */
+ void snd_update(uint64_t now);        /* driver frames, alarms and audio output up to now */
 diff --git a/runtime/sound_dump.c b/runtime/sound_dump.c
-index c6f9039..1380c14 100644
+index c6f9039..20bb203 100644
 --- a/runtime/sound_dump.c
 +++ b/runtime/sound_dump.c
-@@ -66,6 +66,13 @@ static void dump_capture(const float *buf, uint32_t frames) {
+@@ -66,7 +66,18 @@ static void dump_capture(const float *buf, uint32_t frames) {
  #define spu_reset dump_spu_reset
  #define spu_start dump_spu_start
  #define spu_render dump_spu_render
@@ -2729,13 +3220,42 @@ index c6f9039..1380c14 100644
 +#define snd_stretched dump_snd_stretched
 +#define spu_fast dump_spu_fast
  #define spu_state dump_spu_state
++#define spu_dry dump_spu_dry
++#define snd_keep_start dump_snd_keep_start
++#define snd_keep_hold dump_snd_keep_hold
++#define snd_kept dump_snd_kept
  #define snd_reset dump_snd_reset
  #define snd_command_list dump_snd_command_list
+ #define snd_update dump_snd_update
+@@ -103,6 +114,8 @@ static inline const int16_t *dump_mod_data(int mod, uint32_t *len, int32_t *loop
+ #define pxi_arm7_send(v) ((void)0)
+ #define SPU_CAPTURE dump_capture
+ 
++void dump_snd_keep_start(void);
++void dump_snd_keep_hold(void);
+ void dump_spu_open_output(void);
+ void dump_spu_reset(void);
+ void dump_spu_start(int ch);
 diff --git a/runtime/spu.c b/runtime/spu.c
-index bbacfc7..3fa8004 100644
+index bbacfc7..80c49da 100644
 --- a/runtime/spu.c
 +++ b/runtime/spu.c
-@@ -44,6 +44,19 @@ static void wav_header(void) {
+@@ -8,11 +8,14 @@
+ #include <stdio.h>
+ #include <stdlib.h>
+ 
++#include "movie.h"
+ #include "sound.h"
+ 
+ #define LATENCY_MIN 0.04 /* seconds queued when output (re)starts, and the most allowed before dropping */
+ #define LATENCY_MAX 0.15
+ 
++int spu_fast = 1; /* 0: every channel the usual way */
++unsigned spu_dry; /* times the output had run out of sound (log) */
+ SpuChannel spu_ch[SPU_CHANNELS];
+ float spu_master = 1.0f;
+ SpuMod spu_mod[SPU_CHANNELS];
+@@ -44,8 +47,22 @@ static void wav_header(void) {
      fseek(wav, 0, SEEK_END);
  }
  
@@ -2754,8 +3274,11 @@ index bbacfc7..3fa8004 100644
 +
  void spu_open_output(void) {
      const char *path = getenv("EGG_WAV");
++    if (getenv("EGG_MOVIE_PCM")) spu_fast = 0; /* movie_pcm */
      if (path && (wav = fopen(path, "wb")) != NULL) wav_header();
-@@ -58,10 +71,14 @@ void spu_open_output(void) {
+     if (getenv("EGG_MUTE")) return;
+     if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+@@ -58,10 +75,14 @@ void spu_open_output(void) {
          rt_log("audio: %s", SDL_GetError());
          return;
      }
@@ -2770,7 +3293,51 @@ index bbacfc7..3fa8004 100644
      memset(spu_ch, 0, sizeof spu_ch);
      memset(spu_mod, 0, sizeof spu_mod);
      spu_master = 1.0f;
-@@ -212,6 +229,108 @@ static void mix_psg(SpuChannel *c, int ch, float *out, uint32_t frames, float gl
+@@ -148,6 +169,33 @@ static void mix_mod(SpuChannel *c, const SpuMod *m, float *out, uint32_t frames,
+     }
+ }
+ 
++#ifndef __vita__
++/* EGG_MOVIE_PCM=<file>: a movie's sound as its decoder left it, each sample once, whatever the host's pace (a file for
++ * each of its two channels: <file>.0 the left, <file>.1 the right). tools/hd_movies.py makes the HD movies' sound of it. */
++static void movie_pcm(const SpuChannel *c, uint32_t i, int sample) {
++    static const char *name;
++    static FILE *file[2];
++    static uint32_t last[2];
++    if (!name) name = getenv("EGG_MOVIE_PCM") ? getenv("EGG_MOVIE_PCM") : "";
++    if (!*name) return;
++    spu_fast = 0;
++    int side = c->pan > 64;
++    if (!movie_running() || c->format != SPU_PCM16) return;
++    if (!file[side]) {
++        char path[1024];
++        snprintf(path, sizeof path, "%s.%d", name, side);
++        if (!(file[side] = fopen(path, "wb"))) return;
++        rt_log("movie sound: %s at %.1f Hz", path, SPU_CLOCK / c->timer);
++        last[side] = ~0u;
++    }
++    if (last[side] == i) return;
++    if (last[side] != ~0u && i != last[side] + 1 && i != c->loop_start / 2) rt_log("movie sound: from sample %u to %u", last[side], i);
++    int16_t v = (int16_t)sample;
++    fwrite(&v, 2, 1, file[side]);
++    last[side] = i;
++}
++#endif
++
+ static void mix_pcm(SpuChannel *c, float *out, uint32_t frames, float gl, float gr, double step) {
+     uint32_t end, loop;
+     const SpuMod *m = &spu_mod[c - spu_ch];
+@@ -171,6 +219,9 @@ static void mix_pcm(SpuChannel *c, float *out, uint32_t frames, float gl, float
+         } else {
+             s0 = pcm_sample(c, i);
+             s1 = i + 1 < end ? pcm_sample(c, i + 1) : c->repeat != SPU_LOOP_ONESHOT ? pcm_sample(c, loop) : s0;
++#ifndef __vita__
++            movie_pcm(c, i, s0);
++#endif
+         }
+         float s = (s0 + (s1 - s0) * frac) * (1.0f / 32768.0f);
+         out[f * 2] += s * gl;
+@@ -212,6 +263,106 @@ static void mix_psg(SpuChannel *c, int ch, float *out, uint32_t frames, float gl
      c->pos = phase + sub;
  }
  
@@ -2874,12 +3441,18 @@ index bbacfc7..3fa8004 100644
 +    return 1;
 +}
 +
-+int spu_fast = 1; /* 0: every channel the usual way */
-+
  static void output(const float *buf, uint32_t frames) {
  #ifdef SPU_CAPTURE /* the audio dump's own copy of the mixer (sound_dump.c) */
      SPU_CAPTURE(buf, frames);
-@@ -238,8 +357,56 @@ static void output(const float *buf, uint32_t frames) {
+@@ -221,6 +372,7 @@ static void output(const float *buf, uint32_t frames) {
+     if (stream) {
+         int queued = SDL_GetAudioStreamQueued(stream);
+         if (queued == 0) { /* (re)start: queue some silence so host scheduling jitter does not underrun */
++            spu_dry++;
+             static float silence[SPU_RATE / 25 * 2]; /* LATENCY_MIN */
+             SDL_PutAudioStreamData(stream, silence, sizeof silence);
+         }
+@@ -238,8 +390,56 @@ static void output(const float *buf, uint32_t frames) {
      }
  }
  
@@ -2936,7 +3509,7 @@ index bbacfc7..3fa8004 100644
      static float buf[SPU_RATE / 10 * 2];
      frac_frames += seconds * SPU_RATE;
      uint32_t frames = (uint32_t)frac_frames;
-@@ -247,15 +414,42 @@ void spu_render(double seconds, int speed, uint16_t normal, uint16_t music, floa
+@@ -247,15 +447,42 @@ void spu_render(double seconds, int speed, uint16_t normal, uint16_t music, floa
      frac_frames -= (uint32_t)frac_frames;
      if (frames == 0) return;
      memset(buf, 0, frames * 2 * sizeof(float));
@@ -2981,10 +3554,11 @@ index bbacfc7..3fa8004 100644
      }
      music_mix(buf, frames, music_speed, speed, music_gain, effects_gain);
      for (uint32_t i = 0; i < frames * 2; i++) buf[i] = SDL_clamp(buf[i] * spu_master, -1.0f, 1.0f);
-@@ -263,6 +457,7 @@ void spu_render(double seconds, int speed, uint16_t normal, uint16_t music, floa
+@@ -263,6 +490,8 @@ void spu_render(double seconds, int speed, uint16_t normal, uint16_t music, floa
  }
  
  void spu_state(RtStateIO *s) {
++    snd_keep_hold();
 +    spu_sync();
      RT_STATE(s, spu_ch);
      RT_STATE(s, spu_master);
@@ -5247,10 +5821,10 @@ index 02825b8..e3dca09 100644
  int ws_omen_kept(int x); /* BG2's column x (0..255) shows the Omen's own picture, not a column past its sides the wave brings in */
  int ws_sun_shrine(void); /* the Sun Shrine of 2300 A.D. (location 0xff) is shown */
 diff --git a/tools/recomp/overrides.txt b/tools/recomp/overrides.txt
-index 3d6bdd2..54522ed 100644
+index 3d6bdd2..e47ca09 100644
 --- a/tools/recomp/overrides.txt
 +++ b/tools/recomp/overrides.txt
-@@ -132,3 +132,14 @@ ov009 0213577c rt_ct_ending_tab
+@@ -132,3 +132,18 @@ ov009 0213577c rt_ct_ending_tab
  ov009 021395dc rt_ct_atlas_input wrap
  # The menu's Bestiary, likewise (its rows drawn by ov018 0x0219dd68).
  ov018 0219c858 rt_ct_bestiary_input wrap
@@ -5263,5 +5837,9 @@ index 3d6bdd2..54522ed 100644
 +main 020097dc rt_sdk_copy32 wrap
 +main 020097f4 rt_sdk_fill_fast wrap
 +main 02009840 rt_sdk_copy_fast wrap
++main 02009894 rt_sdk_fill8 wrap
++main 02009928 rt_sdk_copy8 wrap
++main 02009a60 rt_sdk_unpack8 wrap
++main 02009b40 rt_sdk_unpack16 wrap
 +main 0201e498 rt_sdk_strcmp wrap
 +ov008 02122884 rt_movie_colors wrap

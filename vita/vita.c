@@ -16,11 +16,11 @@
 #include "vita.h"
 
 /* The ROM is kept in memory (128 MB). ATTRIBUTE2=12 in param.sfo gives the program the memory for it. */
-unsigned int _newlib_heap_size_user = 176u << 20;
+unsigned int _newlib_heap_size_user = 192u << 20;
 unsigned int sceUserMainThreadStackSize = 2u << 20;
 unsigned int _sceUserMainThreadStackSize = 2u << 20;
 
-VitaOptions vita_opt = {.beside = 1, .fast_halt = 1, .fast_mix = 1, .frame_draw = 1, .game_rate = 50, .gpu = 1, .log_fps = 5, .profile = 1, .reuse = 1, .rhythm = 1, .sound = 1, .threads = 3};
+VitaOptions vita_opt = {.beside = 1, .fast_halt = 1, .fast_mix = 1, .frame_draw = 1, .game_rate = 50, .gpu = 1, .keep_sound = 1, .log_fps = 5, .movies = 1, .profile = 1, .reuse = 1, .rhythm = 1, .sound = 1, .threads = 3};
 static int core3; /* CapUnlocker gives the program the fourth core */
 
 /* ---- options ---- */
@@ -33,7 +33,9 @@ static const struct { const char *key; int *value; int lo, hi; const char *what;
     {"frame_draw", &vita_opt.frame_draw, 0, 1, "draw a whole frame at once, each screen on its core"},
     {"game_rate", &vita_opt.game_rate, 5, 100, "the console's clock while the game's code runs, percent of real time"},
     {"gpu", &vita_opt.gpu, 0, 1, "the GPU puts the top screen's layers together (needs libshacccg.suprx; the first start compiles its shaders)"},
+    {"keep_sound", &vita_opt.keep_sound, 0, 1, "the sound goes on at its pace while the game is late"},
     {"log_fps", &vita_opt.log_fps, 0, 60, "seconds between performance lines in ct.log, 0 none"},
+    {"movies", &vita_opt.movies, 0, 1, "mods/cutscenes/<name>.mp4, or the Steam copy's, in place of the game's movies"},
     {"profile", &vita_opt.profile, 0, 1, "time the renderer's parts too"},
     {"reuse", &vita_opt.reuse, 0, 1, "the bottom screen is not drawn again while nothing on it changes"},
     {"rhythm", &vita_opt.rhythm, 0, 1, "pictures at an even rhythm: every frame, or exactly one of every two"},
@@ -42,7 +44,7 @@ static const struct { const char *key; int *value; int lo, hi; const char *what;
 };
 
 static void options_load(void) {
-    char text[2048];
+    char text[4096];
     int n = 0, missing = 0;
     SceUID f = sceIoOpen(VITA_DATA_DIR "vita.ini", SCE_O_RDONLY, 0);
     if (f >= 0) {
@@ -80,6 +82,8 @@ void vita_start(void) {
     scePowerSetGpuXbarClockFrequency(166);
     sceIoMkdir("ux0:data", 0777);
     sceIoMkdir(VITA_DATA_DIR, 0777);
+    sceIoMkdir(VITA_DATA_DIR "mods", 0777);
+    sceIoMkdir(VITA_DATA_DIR "mods/cutscenes", 0777);
     options_load();
     /* Without CapUnlocker the fourth core cannot be asked for. */
     SceUID self = sceKernelGetThreadId();
@@ -91,7 +95,7 @@ void vita_start(void) {
 
 void vita_thread_setup(const char *what) {
     static const struct { const char *what; int core, priority; } layout[] = {
-        {"game", 0, 100}, {"side", 1, 110}, {"strip 2", 3, 120}, {"sound", 1, 95}, {"draw 1", 1, 105}, {"draw 2", 3, 105}, {"strip 3", 2, 170}, {"display", 2, 110}, {"ticker", 2, 80}, {"audio", 2, 70},
+        {"game", 0, 100}, {"side", 1, 110}, {"strip 2", 3, 120}, {"sound", 1, 95}, {"keeper", 1, 92}, {"movie sound", 2, 64}, {"draw 1", 1, 105}, {"draw 2", 3, 105}, {"strip 3", 2, 170}, {"display", 2, 110}, {"ticker", 2, 80}, {"audio", 2, 70},
     };
     for (size_t i = 0; i < sizeof layout / sizeof *layout; i++) {
         if (strcmp(layout[i].what, what)) continue;
