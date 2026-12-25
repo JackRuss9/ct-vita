@@ -488,10 +488,10 @@ index dc6bf69..87dafbd 100644
          }
 diff --git a/runtime/gpu_check.c b/runtime/gpu_check.c
 new file mode 100644
-index 0000000..438e093
+index 0000000..975cc89
 --- /dev/null
 +++ b/runtime/gpu_check.c
-@@ -0,0 +1,139 @@
+@@ -0,0 +1,138 @@
 +/* EGG_GPU=1 with EGG_RENDER_CHECK=1 (PC): a frame's picture as the GPU draws it (gpu_lines.h), with OpenGL ES in memory,
 + * to be compared with the CPU's. The Vita draws the same lists with the same shader (ct-vita, vita/gpu.c). */
 +#if !defined(__vita__) && defined(__linux__) && !defined(__ANDROID__)
@@ -509,16 +509,16 @@ index 0000000..438e093
 +
 +#define EGL_FNS X(eglGetDisplay) X(eglInitialize) X(eglChooseConfig) X(eglBindAPI) X(eglCreateContext) X(eglCreatePbufferSurface) X(eglMakeCurrent)
 +#define GL_FNS X(glCreateShader) X(glShaderSource) X(glCompileShader) X(glGetShaderiv) X(glGetShaderInfoLog) X(glCreateProgram) X(glAttachShader) \
-+    X(glBindAttribLocation) X(glLinkProgram) X(glUseProgram) X(glGetUniformLocation) X(glUniform1i) X(glUniform2f) X(glGenTextures) X(glBindTexture) \
++    X(glBindAttribLocation) X(glLinkProgram) X(glUseProgram) X(glGetUniformLocation) X(glUniform1i) X(glGenTextures) X(glBindTexture) \
 +    X(glActiveTexture) X(glTexParameteri) X(glTexImage2D) X(glVertexAttribPointer) X(glEnableVertexAttribArray) X(glDrawArrays) X(glViewport) \
 +    X(glReadPixels) X(glGetError) X(glGenFramebuffers) X(glBindFramebuffer) X(glFramebufferTexture2D) X(glPixelStorei) X(glGetProgramiv)
 +#define X(f) static __typeof__(&f) p_##f;
 +EGL_FNS GL_FNS
 +#undef X
 +
-+static const char *vs = "precision highp float;\nattribute vec2 a_pos; attribute vec4 a_l0, a_l1, a_l2, a_l3, a_k, a_n; uniform vec2 size;\n"
++static const char *vs = "precision highp float;\nattribute vec2 a_at, a_p; attribute vec4 a_l0, a_l1, a_l2, a_l3, a_k, a_b, a_n;\n"
 +    "varying vec4 l0, l1, l2, l3, k, b, n; varying vec2 p;\n"
-+    "void main() {\n" GPU_VERTEX_BODY "    gl_Position = vec4(a_pos / size * 2.0 - 1.0, 0.0, 1.0);\n}\n";
++    "void main() {\n" GPU_VERTEX_BODY "    gl_Position = vec4(a_at, 0.0, 1.0);\n}\n";
 +static const char *fs = "precision highp float;\nuniform sampler2D map, vram, pal, objs, curve;\n"
 +    "varying vec4 l0, l1, l2, l3, k, b, n; varying vec2 p;\n#define MAP_XY ra\n"
 +    GPU_SHADER_BODY
@@ -571,15 +571,14 @@ index 0000000..438e093
 +        snprintf(head, sizeof head, "#define LAYERS %d\n#define BLEND %d\n", kind % 4 + 1, kind / 4);
 +        GLuint prog = progs[kind] = p_glCreateProgram();
 +        p_glAttachShader(prog, shader(GL_VERTEX_SHADER, head, vs)), p_glAttachShader(prog, shader(GL_FRAGMENT_SHADER, head, fs));
-+        static const char *at[] = {"a_pos", "a_l0", "a_l1", "a_l2", "a_l3", "a_k", "a_n"}, *names[] = {"map", "vram", "pal", "objs", "curve"};
-+        for (GLuint i = 0; i < 7; i++) p_glBindAttribLocation(prog, i, at[i]);
++        static const char *at[] = {"a_at", "a_p", "a_l0", "a_l1", "a_l2", "a_l3", "a_k", "a_b", "a_n"}, *names[] = {"map", "vram", "pal", "objs", "curve"};
++        for (GLuint i = 0; i < 9; i++) p_glBindAttribLocation(prog, i, at[i]);
 +        p_glLinkProgram(prog);
 +        GLint ok;
 +        p_glGetProgramiv(prog, GL_LINK_STATUS, &ok);
 +        if (!ok) return 0;
 +        p_glUseProgram(prog);
 +        for (int i = 0; i < 5; i++) p_glUniform1i(p_glGetUniformLocation(prog, names[i]), i);
-+        p_glUniform2f(p_glGetUniformLocation(prog, "size"), GPU_W, 192);
 +    }
 +    p_glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 +    uint8_t line[256];
@@ -610,15 +609,15 @@ index 0000000..438e093
 +        for (int b = 0; b < GPU_LISTS; b++) for (int i = 0; i < s->n[b]; i++) {
 +            if (s->quad[b][i].kind != kind) continue;
 +            GpuVert c[4];
-+            gpu_verts(&s->quad[b][i], c);
++            gpu_verts(&s->quad[b][i], c, 2.0f / GPU_W, 2.0f / 192);
 +            v[n++] = c[0], v[n++] = c[1], v[n++] = c[2], v[n++] = c[2], v[n++] = c[1], v[n++] = c[3];
 +        }
 +    }
 +    from[GPU_KINDS] = n;
 +    p_glViewport(0, 0, GPU_W, 192);
 +#define ATTR(i, field, size, type) p_glVertexAttribPointer(i, size, type, GL_FALSE, sizeof *v, (const char *)v + offsetof(GpuVert, field)), p_glEnableVertexAttribArray(i)
-+    ATTR(0, x, 2, GL_SHORT), ATTR(1, l[0], 4, GL_SHORT), ATTR(2, l[1], 4, GL_SHORT), ATTR(3, l[2], 4, GL_SHORT), ATTR(4, l[3], 4, GL_SHORT);
-+    ATTR(5, k, 4, GL_UNSIGNED_SHORT), ATTR(6, n, 4, GL_UNSIGNED_SHORT);
++    ATTR(0, at, 2, GL_FLOAT), ATTR(1, x, 2, GL_SHORT), ATTR(2, l[0], 4, GL_SHORT), ATTR(3, l[1], 4, GL_SHORT), ATTR(4, l[2], 4, GL_SHORT);
++    ATTR(5, l[3], 4, GL_SHORT), ATTR(6, k, 4, GL_UNSIGNED_SHORT), ATTR(7, b, 4, GL_UNSIGNED_SHORT), ATTR(8, n, 4, GL_UNSIGNED_SHORT);
 +    for (int kind = 0; kind < GPU_KINDS; kind++)
 +        if (from[kind + 1] > from[kind]) p_glUseProgram(progs[kind]), p_glDrawArrays(GL_TRIANGLES, from[kind], from[kind + 1] - from[kind]);
 +    p_glReadPixels(0, 0, GPU_W, 192, GL_RGBA, GL_UNSIGNED_BYTE, got);
@@ -927,7 +926,7 @@ index 0000000..4d73bc5
 +const GpuSet *video_gpu_take(void);  /* the display's: the picture to draw, NULL if its pixels are in main (video_copy_frame) */
 diff --git a/runtime/gpu_shader.h b/runtime/gpu_shader.h
 new file mode 100644
-index 0000000..1a9e242
+index 0000000..0cb5e9b
 --- /dev/null
 +++ b/runtime/gpu_shader.h
 @@ -0,0 +1,117 @@
@@ -937,17 +936,9 @@ index 0000000..1a9e242
 + * counts on integers. */
 +#define GPU_KINDS 8 /* (LAYERS - 1) + 4 * BLEND */
 +
-+/* From a corner's attributes to what does not change along the piece, worked out once. */
-+#define GPU_VERTEX_BODY \
-+    "    l0 = vec4(a_l0.x + a_pos.x, a_l0.y + a_pos.y, a_l0.z, a_l0.w);\n" \
-+    "    l1 = vec4(a_l1.x + a_pos.x, a_l1.y + a_pos.y, a_l1.z, a_l1.w);\n" \
-+    "    l2 = vec4(a_l2.x + a_pos.x, a_l2.y + a_pos.y, a_l2.z, a_l2.w);\n" \
-+    "    l3 = vec4(a_l3.x + a_pos.x, a_l3.y + a_pos.y, a_l3.z, a_l3.w);\n" \
-+    "    k = a_k;\n" \
-+    "    float b2 = floor(a_n.y / 1024.0), b1 = floor((a_n.y - b2 * 1024.0) / 32.0);\n" \
-+    "    b = vec4(a_n.y - b2 * 1024.0 - b1 * 32.0, b1, b2, floor(a_n.x / 256.0));\n" \
-+    "    n = a_n;\n" \
-+    "    p = a_pos;\n"
++/* Nothing is worked out here, only passed on: the Vita's compiler gave up ("fatal internal error") on a vertex shader that
++ * unpacked its attributes. gpu_verts does it. */
++#define GPU_VERTEX_BODY "    l0 = a_l0; l1 = a_l1; l2 = a_l2; l3 = a_l3; k = a_k; b = a_b; n = a_n; p = a_p;\n"
 +
 +#define GPU_SHADER_BODY \
 +    /* A BG's pixel: its colour in the palette, -1 where it is clear. l: its place in the map, the map's 2 KB block, and */ \
@@ -1040,12 +1031,20 @@ index 0000000..1a9e242
 +    "        }\n" \
 +    "    }\n"
 +
-+/* A quad's corners as the shaders take them. */
-+typedef struct GpuVert { int16_t x, y; int16_t l[4][4]; uint16_t k[4], n[4]; } GpuVert;
-+static inline void gpu_verts(const GpuQuad *q, GpuVert v[4]) {
++/* A quad's corners as the shaders take them: the place on the target (at), and in the picture (x, y); the BGs' scroll with
++ * the corner's place added; b, the backdrop's colour and whether the sprites count. */
++typedef struct GpuVert { float at[2]; int16_t x, y, l[4][4]; uint16_t k[4], b[4], n[4]; } GpuVert;
++static inline void gpu_verts(const GpuQuad *q, GpuVert v[4], float sx, float sy) { /* sx, sy: a pixel on the target, -1 to 1; sy < 0 down */
 +    for (int i = 0; i < 4; i++) {
-+        v[i].x = i & 1 ? q->x1 : q->x0, v[i].y = i & 2 ? q->y1 : q->y0;
-+        memcpy(v[i].l, q->l, sizeof q->l), memcpy(v[i].k, q->k, sizeof q->k), memcpy(v[i].n, q->n, sizeof q->n);
++        int x = i & 1 ? q->x1 : q->x0, y = i & 2 ? q->y1 : q->y0;
++        v[i].at[0] = (float)x * sx - 1.0f, v[i].at[1] = sy < 0 ? 1.0f + (float)y * sy : (float)y * sy - 1.0f;
++        v[i].x = (int16_t)x, v[i].y = (int16_t)y;
++        for (int k = 0; k < 4; k++) {
++            v[i].l[k][0] = (int16_t)(q->l[k][0] + x), v[i].l[k][1] = (int16_t)(q->l[k][1] + y);
++            v[i].l[k][2] = q->l[k][2], v[i].l[k][3] = q->l[k][3];
++        }
++        memcpy(v[i].k, q->k, sizeof q->k), memcpy(v[i].n, q->n, sizeof q->n);
++        v[i].b[0] = q->n[1] & 31, v[i].b[1] = q->n[1] >> 5 & 31, v[i].b[2] = q->n[1] >> 10 & 31, v[i].b[3] = q->n[0] >> 8;
 +    }
 +}
 diff --git a/runtime/gx.c b/runtime/gx.c
@@ -1071,7 +1070,7 @@ index 3e183f6..cb8ff1e 100644
          for (int i = 0; i < npolys; i++) if (polys[i].translucent == pass) draw_poly(&polys[i], layers[back]);
      }
 diff --git a/runtime/main.c b/runtime/main.c
-index d33d22b..ac50490 100644
+index d33d22b..021cbd7 100644
 --- a/runtime/main.c
 +++ b/runtime/main.c
 @@ -26,6 +26,8 @@
@@ -1169,7 +1168,7 @@ index d33d22b..ac50490 100644
      keep_on_fast_cores();
      rt_threads_run(rt_boot);
      SDL_SetAtomicInt(&game_finished, 1);
-@@ -476,8 +513,21 @@ static SDL_Gamepad *first_gamepad(void) {
+@@ -476,8 +513,22 @@ static SDL_Gamepad *first_gamepad(void) {
      return pad;
  }
  
@@ -1185,13 +1184,14 @@ index d33d22b..ac50490 100644
 +#ifdef __vita__
 +    rt_log("ct-vita " CT_RELEASE);
 +    vita_start();
++    vita_gpu_shaders();
 +    { extern int spu_beside; spu_beside = vita_opt.sound; }
 +    rt_paced = vita_opt.fast_halt, rt_paced_rate = vita_opt.game_rate / 100.0;
 +#endif
  #ifdef __ANDROID__
      /* Landscape, either way up (the manifest's sensorLandscape): SDL otherwise lets a resizable window turn to
       * portrait. Portrait comes as a layout of its own (later). */
-@@ -485,6 +535,9 @@ int main(int argc, char **argv) {
+@@ -485,6 +536,9 @@ int main(int argc, char **argv) {
  #endif
      /* Wayland and X11 match the window to eggoftime.desktop by this name, for its icon in the taskbar. */
      SDL_SetHint(SDL_HINT_APP_ID, "eggoftime");
@@ -1201,7 +1201,7 @@ index d33d22b..ac50490 100644
      if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMEPAD)) {
          SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "SDL_Init: %s", SDL_GetError());
          return 1;
-@@ -503,7 +556,13 @@ int main(int argc, char **argv) {
+@@ -503,7 +557,13 @@ int main(int argc, char **argv) {
      cheevos_init(); /* RetroAchievements: logs in with the saved login */
      la_init(ra_active); /* Egg of Time's own achievements, while RetroAchievements is logged out */
      if (display_setting_get(SET_MODS)) gfxmod_load(); /* graphics mods: into the ROM in memory, and HD art */
@@ -1215,7 +1215,7 @@ index d33d22b..ac50490 100644
      st_init(); /* the Steam translation, when chosen: the game's text files rebuilt in the ROM in memory */
      spu_open_output();
      /* A resume state: ask the player first (not when a test loads its own state) */
-@@ -514,7 +573,7 @@ int main(int argc, char **argv) {
+@@ -514,7 +574,7 @@ int main(int argc, char **argv) {
      SDL_PropertiesID props = SDL_CreateProperties();
      SDL_SetPointerProperty(props, SDL_PROP_THREAD_CREATE_ENTRY_FUNCTION_POINTER, (void *)game_thread);
      SDL_SetStringProperty(props, SDL_PROP_THREAD_CREATE_NAME_STRING, "arm9");
@@ -1224,7 +1224,7 @@ index d33d22b..ac50490 100644
      SDL_Thread *t = SDL_CreateThreadWithProperties(props);
      SDL_DestroyProperties(props);
      if (!t) {
-@@ -554,7 +613,8 @@ int main(int argc, char **argv) {
+@@ -554,7 +614,8 @@ int main(int argc, char **argv) {
      Beat frame_beat = {0}, present_beat = {0};
      uint64_t present_period = SDL_NS_PER_SECOND / 60, presented_t = 0;
      /* EGG_LOG_FPS=1: log window frames and game frames (VBlanks) per second. */
@@ -1234,7 +1234,7 @@ index d33d22b..ac50490 100644
      Uint64 fps_at = SDL_GetTicks() + 1000, game_frames = rt_frame_count, drawn_from = 0; /* drawn: frames not skipped */
      /* Holding Exit game's key or button for EXIT_HOLD_MS quits. The message waits, as that button can also be pressed
       * (the gamepad's SELECT). */
-@@ -657,6 +717,25 @@ int main(int argc, char **argv) {
+@@ -657,6 +718,25 @@ int main(int argc, char **argv) {
              }
          }
          uint32_t autok = auto_keys(SDL_GetTicks());
@@ -1260,7 +1260,7 @@ index d33d22b..ac50490 100644
          uint32_t pad_act = vpad_actions(); /* the virtual pad's extra buttons: as F5, F7, F1, fast forward */
          if (pad_act & ~pad_prev & VPAD_SAVE) rt_state_request = RT_STATE_SAVE;
          if (pad_act & ~pad_prev & VPAD_LOAD) sysmenu_ask_load(); /* asked first, Yes or No (a thumb may land on it) */
-@@ -668,7 +747,7 @@ int main(int argc, char **argv) {
+@@ -668,7 +748,7 @@ int main(int argc, char **argv) {
              rt_state_request = RT_STATE_LOAD;
          }
          if (autok & ~auto_prev & AUTO_REBOOT) rt_state_request = RT_STATE_REBOOT;
@@ -1269,7 +1269,7 @@ index d33d22b..ac50490 100644
          if (autok & ~auto_prev & AUTO_LAYOUT) display_key(SDL_SCANCODE_F2);
          if (autok & ~auto_prev & AUTO_SWAP) display_key(SDL_SCANCODE_F3);
          if (autok & ~auto_prev & AUTO_FILTER) display_key(SDL_SCANCODE_F4);
-@@ -921,6 +1000,8 @@ int main(int argc, char **argv) {
+@@ -921,6 +1001,8 @@ int main(int argc, char **argv) {
                  rep_prev = in_keys;
              }
          }
@@ -1278,7 +1278,7 @@ index d33d22b..ac50490 100644
          static uint32_t menu_keys_prev;
          static int was_capturing; /* a key bound in Controls (this frame's or the last's) is not a section step */
          int capturing = controls_capturing();
-@@ -943,8 +1024,10 @@ int main(int argc, char **argv) {
+@@ -943,8 +1025,10 @@ int main(int argc, char **argv) {
              shown_serial = serial;
              shown_t = frame_t;
              frame_t = beat(&frame_beat, frame_t, game_period);
@@ -1289,7 +1289,7 @@ index d33d22b..ac50490 100644
              if (cam_cut || !display_camera_smoothing()) {
                  glide_x = glide_y = (Glide){0};
              } else {
-@@ -963,16 +1046,39 @@ int main(int argc, char **argv) {
+@@ -963,16 +1047,39 @@ int main(int argc, char **argv) {
          float lag_x = display_camera_smoothing() ? glide_lag(&glide_x, now_ns) : 0;
          float lag_y = display_camera_smoothing() ? glide_lag(&glide_y, now_ns) : 0;
          if (sysmenu_is_open()) new_frame = 1; /* the layer over the game redrawn (display.c) */
@@ -1330,7 +1330,7 @@ index d33d22b..ac50490 100644
          }
          /* Framerate: pace the window's frames (the game runs on its own clock). */
          uint64_t frame_ns = display_frame_ns();
-@@ -1028,6 +1134,7 @@ int main(int argc, char **argv) {
+@@ -1028,6 +1135,7 @@ int main(int argc, char **argv) {
      }
      /* SDL_Quit frees what the game thread uses (the audio stream, ...): stop it first. If it does not stop
       * (code that never polls), the end of the process cleans up instead. */

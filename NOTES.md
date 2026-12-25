@@ -144,3 +144,10 @@ the game thread and a drawn one 25 ms more, with the game waiting for it.
 - `EGG_GPU=1 EGG_RENDER_CHECK=1` draws the same lists with OpenGL ES on the PC (Mesa will do; `gpu_check.c`) and compares each frame with the CPU's: no pixel differs in the field, the forest, the world map, a battle and the way into one (some 5,400 frames), 90 to 94% of the pixels by the GPU. With one bit of the shader wrong every frame differs.
 - The Vita's side: `vita/gpu.c`, eight programs (1 to 4 layers, blending or not) compiled at the first start with libshacccg.suprx and kept as `ux0:data/ct/gpu-*.gxp`; SDL lends its GXM context (`patches/sdl-vitagxm.patch`). Whatever fails is logged as `gpu: ...` and the CPU draws as before.
 - The picture is not copied by the game's thread, nor gone through the Color curve or uploaded by the display's.
+
+## 00.11
+
+- **00.10 did not start.** The console's shader compiler ended in "fatal internal error" with the vertex shader, and `shark_end`, called after it, faulted (`sceShaccCgReleaseCompiler`, seen in the dump). The compiler is no longer closed after that error.
+- The vertex shader only passes its inputs on; `gpu_verts` unpacks them. Why the compiler gave up on the other is not known: every such error met before, in another port, was with vertex shaders.
+- The shaders are compiled before the window is made (`vita_gpu_shaders`). If one ends in that error, the way it was compiled is noted in `ux0:data/ct/gpu.try`, the program starts itself again and tries the next of four; after the last the CPU draws. The log says how each went and the memory the compiler took.
+- Compared again on the PC: 2,400 frames of the world map and a house, no pixel differs.

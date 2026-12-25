@@ -3,9 +3,11 @@
  * libshacccg.suprx and kept in ux0:data/ct/. Anything that fails leaves the CPU's drawing as it was, and says so in the
  * log. SDL's renderer owns the GXM context; it is lent by the two functions of patches/sdl-vitagxm.patch. */
 #include <SDL3/SDL.h>
+#include <psp2/appmgr.h>
 #include <psp2/gxm.h>
 #include <psp2/kernel/sysmem.h>
 #include <psp2/kernel/threadmgr.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <vitashark.h>
@@ -27,9 +29,8 @@ enum { MAX_QUADS = 1500, V_BYTES = MAX_QUADS * 4 * (int)sizeof(GpuVert) };
     io "float4 l0 : TEXCOORD0, " io "float4 l1 : TEXCOORD1, " io "float4 l2 : TEXCOORD2, " io "float4 l3 : TEXCOORD3, " io "float4 k : TEXCOORD4,\n" \
     io "float4 b : TEXCOORD5, " io "float4 n : TEXCOORD6, " io "float2 p : TEXCOORD7"
 static const char *vertex_cg =
-    CG_HEAD "void main(float2 a_pos, float4 a_l0, float4 a_l1, float4 a_l2, float4 a_l3, float4 a_k, float4 a_n, uniform float2 u_size,\n"
-    "  out float4 gl_Position : POSITION, " CG_PASSED("out ") ") {\n" GPU_VERTEX_BODY
-    "    gl_Position = float4(a_pos.x / u_size.x * 2.0 - 1.0, 1.0 - a_pos.y / u_size.y * 2.0, 0.5, 1.0);\n}\n";
+    "void main(float2 a_at, float2 a_p, float4 a_l0, float4 a_l1, float4 a_l2, float4 a_l3, float4 a_k, float4 a_b, float4 a_n,\n"
+    "  out float4 gl_Position : POSITION, " CG_PASSED("out ") ") {\n" GPU_VERTEX_BODY "    gl_Position = float4(a_at, 0.5, 1.0);\n}\n";
 static const char *compose_cg = /* after LAYERS and BLEND */
     CG_HEAD "uniform sampler2D map : TEXUNIT0;\nuniform sampler2D vram : TEXUNIT1;\nuniform sampler2D pal : TEXUNIT2;\n"
     "uniform sampler2D objs : TEXUNIT3;\nuniform sampler2D curve : TEXUNIT4;\n" GPU_SHADER_BODY
@@ -45,8 +46,35 @@ static SceGxmProgram *programs[PROGRAMS];
 
 /* ---- compiling ---- */
 
+/* The console's compiler can end in "fatal internal error", and is of no use after it: even closing it brings the program
+ * down (its release faults). So each way of compiling a program is noted before it is tried, in gpu.try; if it fails the
+ * program starts itself again and goes on to the next. What compiles is kept. */
+static const struct { const char *what; int simple; shark_opt opt; int fastmath, fastint; } ways[] = {
+    {"O1", 0, SHARK_OPT_SAFE, 0, 0}, {"O3 and fast", 0, SHARK_OPT_FAST, 1, 1}, {"O1 without extensions", 1, SHARK_OPT_SAFE, 0, 0}, {"O0", 1, SHARK_OPT_SLOW, 0, 0},
+};
+enum { WAYS = (int)SDL_arraysize(ways) };
+#define TRY_FILE VITA_DATA_DIR "gpu.try"
+
+static int fatal;                          /* the compiler said so */
+static size_t taken, taken_most, refused;  /* the compiler's memory */
+
+static void *shark_takes(size_t n) {
+    size_t *p = malloc(n + 16);
+    if (!p) return refused = n, NULL;
+    *p = n, taken += n;
+    if (taken > taken_most) taken_most = taken;
+    return (char *)p + 16;
+}
+static void shark_gives(void *p) {
+    if (!p) return;
+    size_t *q = (size_t *)((char *)p - 16);
+    taken -= *q;
+    free(q);
+}
+
 static void shark_says(const char *msg, shark_log_level level, int line) {
-    if (level != SHARK_LOG_INFO) rt_log("gpu: shader line %d: %s", line, msg);
+    if (msg && strstr(msg, "fatal")) fatal = 1;
+    if (level == SHARK_LOG_ERROR) rt_log("gpu: shader line %d: %s", line, msg);
 }
 
 static uint32_t text_hash(const char *s) {
@@ -55,52 +83,86 @@ static uint32_t text_hash(const char *s) {
     return h;
 }
 
-static int compiled; /* 1 done, -1 failed */
+static int compiled; /* 1 done, -1 failed, 2 failed: start again for the next way */
 
-static int compile_all(SceSize n, void *arg) {
-    (void)n, (void)arg;
+static int compile_all(SceSize argn, void *arg) {
+    (void)argn, (void)arg;
     int started = 0;
     compiled = 1;
-    for (int i = 0; i < PROGRAMS; i++) {
+    for (int i = 0; i < PROGRAMS && compiled == 1; i++) {
         static char text[16384];
         int kind = i - 2;
         if (i < 2) SDL_strlcpy(text, i ? pixels_cg : vertex_cg, sizeof text);
         else SDL_snprintf(text, sizeof text, "#define LAYERS %d\n#define BLEND %d\n%s", kind % 4 + 1, kind / 4, compose_cg);
-        char path[128];
-        SDL_snprintf(path, sizeof path, VITA_DATA_DIR "gpu-%d-%08x.gxp", i, (unsigned)text_hash(text));
+        unsigned hash = (unsigned)text_hash(text), tried_hash = 0, way = 0;
+        char path[128], note[64];
+        SDL_snprintf(path, sizeof path, VITA_DATA_DIR "gpu-%d-%08x.gxp", i, hash);
         size_t size = 0;
         void *kept = SDL_LoadFile(path, &size);
-        if (kept && size > 64 && sceGxmProgramCheck(kept) >= 0) {
+        if (kept && size > 64 && !memcmp(kept, "GXP", 4)) {
             programs[i] = kept;
             continue;
         }
         SDL_free(kept);
+        char *tried = SDL_LoadFile(TRY_FILE, NULL);
+        if (tried && (sscanf(tried, "%x %u", &tried_hash, &way) != 2 || tried_hash != hash)) way = 0;
+        SDL_free(tried);
+        if (way) rt_log("gpu: shader %d failed %u of %d ways before", i, way, (int)WAYS);
+        if (way >= WAYS) {
+            rt_log("gpu: no way compiles it: the CPU draws (delete " TRY_FILE " to try again)");
+            compiled = -1;
+            break;
+        }
         if (!started) {
             started = 1;
-            if (shark_init(NULL) < 0 && shark_init("ur0:data/external/libshacccg.suprx") < 0) {
-                rt_log("gpu: no libshacccg.suprx in ur0:data/: the CPU draws");
+            shark_set_allocators(shark_takes, shark_gives);
+            int e = ways[way].simple ? shark_init_simple(NULL) : shark_init(NULL);
+            if (e < 0) e = ways[way].simple ? shark_init_simple("ur0:data/external/libshacccg.suprx") : shark_init("ur0:data/external/libshacccg.suprx");
+            if (e < 0) {
+                rt_log("gpu: no libshacccg.suprx in ur0:data/ (%08x): the CPU draws", (unsigned)e);
                 compiled = -1;
-                return sceKernelExitThread(0);
+                break;
             }
             shark_install_log_cb(shark_says);
             shark_set_warnings_level(SHARK_WARN_SILENT);
         }
+        SDL_snprintf(note, sizeof note, "%08x %u\n", hash, way + 1);
+        int noted = SDL_SaveFile(TRY_FILE, note, strlen(note));
+        vita_log_flush();
         uint32_t bytes = 0;
         Uint64 t = SDL_GetTicks();
-        SceGxmProgram *p = shark_compile_shader_extended(text, &bytes, i ? SHARK_FRAGMENT_SHADER : SHARK_VERTEX_SHADER, SHARK_OPT_DEFAULT, 0, 0, 0);
+        SceGxmProgram *p = shark_compile_shader_extended(text, &bytes, i ? SHARK_FRAGMENT_SHADER : SHARK_VERTEX_SHADER, ways[way].opt, ways[way].fastmath, 0, ways[way].fastint);
+        unsigned ms = (unsigned)(SDL_GetTicks() - t);
         if (!p || !bytes) {
-            rt_log("gpu: shader %d does not compile: the CPU draws", i);
-            compiled = -1;
+            rt_log("gpu: shader %d not compiled (%s, %u ms, %u KB taken, %u bytes refused)", i, ways[way].what, ms, (unsigned)(taken_most >> 10), (unsigned)refused);
+            compiled = noted && fatal && way + 1 < WAYS ? 2 : -1;
             break;
         }
         programs[i] = SDL_malloc((bytes + 15) & ~15u);
         memcpy(programs[i], p, bytes);
         shark_clear_output();
-        rt_log("gpu: shader %d compiled in %u ms, %u bytes", i, (unsigned)(SDL_GetTicks() - t), (unsigned)bytes);
+        SDL_RemovePath(TRY_FILE);
+        rt_log("gpu: shader %d compiled (%s, %u ms, %u KB taken), %u bytes", i, ways[way].what, ms, (unsigned)(taken_most >> 10), (unsigned)bytes);
         SDL_SaveFile(path, programs[i], bytes);
     }
-    if (started) shark_end();
+    if (started && !fatal) shark_end();
     return sceKernelExitThread(0);
+}
+
+/* Before the window: nothing else runs yet, so starting again is clean. */
+void vita_gpu_shaders(void) {
+    if (!vita_opt.gpu) return;
+    SceUID t = sceKernelCreateThread("gpu shaders", compile_all, 0x10000100, 4 << 20, 0, 0, NULL); /* the compiler needs a deep stack */
+    if (t < 0 || sceKernelStartThread(t, 0, NULL) < 0) {
+        rt_log("gpu: no thread for the shaders (%08x)", (unsigned)t);
+        return;
+    }
+    sceKernelWaitThreadEnd(t, NULL, NULL), sceKernelDeleteThread(t);
+    if (compiled != 2) return;
+    rt_log("gpu: starting again to compile it another way");
+    vita_log_flush();
+    int e = sceAppMgrLoadExec("app0:eboot.bin", NULL, NULL);
+    rt_log("gpu: could not start again (%08x): the CPU draws", (unsigned)e);
 }
 
 /* ---- memory the GPU sees ---- */
@@ -120,7 +182,6 @@ static void *gpu_memory(size_t bytes) {
 
 static SceGxmVertexProgram *vertex_program;
 static SceGxmFragmentProgram *compose_programs[GPU_KINDS], *pixels_program;
-static const SceGxmProgramParameter *size_param;
 static GpuVert *verts[GPU_SETS];
 static uint16_t *indices;
 static uint8_t *curves; /* one row of 256 for each set */
@@ -139,9 +200,6 @@ int vita_gpu_start(SDL_Renderer *ren) {
     if (!vita_opt.gpu || !ren) return 0;
     const char *name = SDL_GetRendererName(ren);
     if (!name || !strstr(name, "gxm")) return rt_log("gpu: SDL draws with %s, not GXM", name ? name : "?"), 0;
-    SceUID t = sceKernelCreateThread("gpu shaders", compile_all, 0x10000100, 2 << 20, 0, 0, NULL); /* the compiler needs a deep stack */
-    if (t < 0 || sceKernelStartThread(t, 0, NULL) < 0) return rt_log("gpu: no thread for the shaders (%08x)", (unsigned)t), 0;
-    sceKernelWaitThreadEnd(t, NULL, NULL), sceKernelDeleteThread(t);
     if (compiled != 1) return 0;
     SceGxmShaderPatcher *patcher;
     VITA_GXM_ForeignPatcher(ren, &patcher);
@@ -150,22 +208,21 @@ int vita_gpu_start(SDL_Renderer *ren) {
     for (int i = 0; i < PROGRAMS && e >= 0; i++) e = sceGxmShaderPatcherRegisterProgram(patcher, programs[i], &id[i]);
     if (e < 0) return rt_log("gpu: programs not registered (%08x)", (unsigned)e), 0;
     static const struct { const char *name; int offset, n; SceGxmAttributeFormat format; } in[] = {
-        {"a_pos", offsetof(GpuVert, x), 2, SCE_GXM_ATTRIBUTE_FORMAT_S16}, {"a_l0", offsetof(GpuVert, l[0]), 4, SCE_GXM_ATTRIBUTE_FORMAT_S16},
-        {"a_l1", offsetof(GpuVert, l[1]), 4, SCE_GXM_ATTRIBUTE_FORMAT_S16}, {"a_l2", offsetof(GpuVert, l[2]), 4, SCE_GXM_ATTRIBUTE_FORMAT_S16},
-        {"a_l3", offsetof(GpuVert, l[3]), 4, SCE_GXM_ATTRIBUTE_FORMAT_S16}, {"a_k", offsetof(GpuVert, k), 4, SCE_GXM_ATTRIBUTE_FORMAT_U16},
+        {"a_at", offsetof(GpuVert, at), 2, SCE_GXM_ATTRIBUTE_FORMAT_F32}, {"a_p", offsetof(GpuVert, x), 2, SCE_GXM_ATTRIBUTE_FORMAT_S16},
+        {"a_l0", offsetof(GpuVert, l[0]), 4, SCE_GXM_ATTRIBUTE_FORMAT_S16}, {"a_l1", offsetof(GpuVert, l[1]), 4, SCE_GXM_ATTRIBUTE_FORMAT_S16},
+        {"a_l2", offsetof(GpuVert, l[2]), 4, SCE_GXM_ATTRIBUTE_FORMAT_S16}, {"a_l3", offsetof(GpuVert, l[3]), 4, SCE_GXM_ATTRIBUTE_FORMAT_S16},
+        {"a_k", offsetof(GpuVert, k), 4, SCE_GXM_ATTRIBUTE_FORMAT_U16}, {"a_b", offsetof(GpuVert, b), 4, SCE_GXM_ATTRIBUTE_FORMAT_U16},
         {"a_n", offsetof(GpuVert, n), 4, SCE_GXM_ATTRIBUTE_FORMAT_U16},
     };
-    SceGxmVertexAttribute at[7];
-    for (int i = 0; i < 7; i++) {
+    SceGxmVertexAttribute at[9];
+    for (int i = 0; i < 9; i++) {
         const SceGxmProgramParameter *p = sceGxmProgramFindParameterByName(programs[0], in[i].name);
         if (!p) return rt_log("gpu: the vertex shader has no %s", in[i].name), 0;
         at[i] = (SceGxmVertexAttribute){.streamIndex = 0, .offset = (uint16_t)in[i].offset, .format = in[i].format, .componentCount = (uint8_t)in[i].n,
                                         .regIndex = (uint16_t)sceGxmProgramParameterGetResourceIndex(p)};
     }
-    size_param = sceGxmProgramFindParameterByName(programs[0], "u_size");
-    if (!size_param) return rt_log("gpu: the vertex shader has no u_size"), 0;
     SceGxmVertexStream stream = {.stride = sizeof(GpuVert), .indexSource = SCE_GXM_INDEX_SOURCE_INDEX_16BIT};
-    e = sceGxmShaderPatcherCreateVertexProgram(patcher, id[0], at, 7, &stream, 1, &vertex_program);
+    e = sceGxmShaderPatcherCreateVertexProgram(patcher, id[0], at, 9, &stream, 1, &vertex_program);
     if (e < 0) return rt_log("gpu: vertex program (%08x)", (unsigned)e), 0;
     for (int i = 1; i < PROGRAMS && e >= 0; i++)
         e = sceGxmShaderPatcherCreateFragmentProgram(patcher, id[i], SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4, SCE_GXM_MULTISAMPLE_NONE, NULL, programs[0],
@@ -204,13 +261,13 @@ void vita_gpu_draw(SDL_Renderer *ren, const GpuSet *s, int w, int h, const uint8
     for (int kind = 0; kind < GPU_KINDS; kind++) { /* a program after another */
         from[kind] = quads;
         for (int b = 0; b < GPU_LISTS; b++)
-            for (int k = 0; k < s->n[b] && quads < MAX_QUADS; k++) if (s->quad[b][k].kind == kind) gpu_verts(&s->quad[b][k], v + quads++ * 4);
+            for (int k = 0; k < s->n[b] && quads < MAX_QUADS; k++) if (s->quad[b][k].kind == kind) gpu_verts(&s->quad[b][k], v + quads++ * 4, 2.0f / w, -2.0f / h);
     }
     from[GPU_KINDS] = quads;
     for (int b = 0; b < GPU_LISTS; b++)
         for (int k = 0; k < s->rects[b] && quads + rects < MAX_QUADS; k++) {
             GpuQuad q = {.x0 = s->rect[b][k].x0, .x1 = s->rect[b][k].x1, .y0 = s->rect[b][k].y0, .y1 = s->rect[b][k].y1};
-            gpu_verts(&q, v + (quads + rects++) * 4);
+            gpu_verts(&q, v + (quads + rects++) * 4, 2.0f / w, -2.0f / h);
         }
     SceGxmContext *c;
     SceGxmShaderPatcher *patcher;
@@ -220,10 +277,6 @@ void vita_gpu_draw(SDL_Renderer *ren, const GpuSet *s, int w, int h, const uint8
     sceGxmSetFrontStencilFunc(c, SCE_GXM_STENCIL_FUNC_ALWAYS, SCE_GXM_STENCIL_OP_KEEP, SCE_GXM_STENCIL_OP_KEEP, SCE_GXM_STENCIL_OP_KEEP, 0xFF, 0xFF);
     sceGxmSetVertexProgram(c, vertex_program);
     sceGxmSetVertexStream(c, 0, v);
-    const float size[2] = {(float)w, (float)h};
-    void *u = NULL;
-    sceGxmReserveVertexDefaultUniformBuffer(c, &u);
-    if (u) sceGxmSetUniformDataF(u, size_param, 0, 2, size);
     sceGxmSetFragmentTexture(c, 0, &map_tex[i]), sceGxmSetFragmentTexture(c, 1, &vram_tex[i]), sceGxmSetFragmentTexture(c, 2, &pal_tex[i]);
     sceGxmSetFragmentTexture(c, 3, &objs_tex[i]), sceGxmSetFragmentTexture(c, 4, &curve_tex[i]);
     for (int kind = 0; kind < GPU_KINDS; kind++) {
