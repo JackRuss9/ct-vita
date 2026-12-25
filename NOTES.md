@@ -132,3 +132,8 @@ the game thread and a drawn one 25 ms more, with the game waiting for it.
 - **The end of a picture**: one copy instead of four (`present_alone`); it took 5 ms of the game's thread.
 - **The start of a battle's frame**: `ws_hdma_bgs` was asked three times and did the dear test first (2.8 to 0.9 M instructions on the PC).
 - The game's thread in the field: about 5 to 2.2 M instructions a frame on the PC.
+
+## 00.09
+
+- **Movies stuttering in places.** The decoder takes two or three frames' time for some pictures. Emulated time went at half the host's pace meanwhile, the sound with it, and lateness over two frames was dropped. In a movie it goes at the host's pace and up to eight frames are caught up. With `EGG_DECODE_MS=40` (a slow decoder, one picture in eight twice that) the sound's queue ran dry (0.0 ms) and the pitch went to a half; now never under 21 ms, the pitch within 1.7%.
+- The game's thread does not help with the drawing during a movie.
