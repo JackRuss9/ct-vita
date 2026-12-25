@@ -632,7 +632,7 @@ index 0000000..975cc89
 +#endif
 diff --git a/runtime/gpu_lines.h b/runtime/gpu_lines.h
 new file mode 100644
-index 0000000..9976650
+index 0000000..7b6e51a
 --- /dev/null
 +++ b/runtime/gpu_lines.h
 @@ -0,0 +1,251 @@
@@ -690,7 +690,7 @@ index 0000000..9976650
 +    }
 +    memcpy(s->pal, pal, sizeof pal);
 +    for (int b = 0; b < GPU_LISTS; b++) s->n[b] = s->rects[b] = 0;
-+    s->w = SCREEN_W + 2 * engines[0].margin;
++    s->w = SCREEN_W + 2 * engines[0].margin, s->want = NULL;
 +}
 +
 +/* A VRAM page written since the last copy (bands_copy): every set's is old. */
@@ -889,10 +889,10 @@ index 0000000..9976650
 +}
 diff --git a/runtime/gpu_set.h b/runtime/gpu_set.h
 new file mode 100644
-index 0000000..4d73bc5
+index 0000000..c176456
 --- /dev/null
 +++ b/runtime/gpu_set.h
-@@ -0,0 +1,31 @@
+@@ -0,0 +1,34 @@
 +/* What a frame is for the GPU (gpu_lines.h fills it; gpu_check.c and the Vita's gpu.c draw it). */
 +#pragma once
 +#include <stddef.h>
@@ -918,11 +918,14 @@ index 0000000..4d73bc5
 +    GpuRect rect[GPU_LISTS][GPU_RECTS];
 +    int n[GPU_LISTS], rects[GPU_LISTS];
 +    int w, index, broken; /* broken: a list was too short */
++    const uint32_t *want; /* now and then: the same picture as the CPU draws it, GPU_W a row, to compare; else NULL */
 +} GpuSet;
 +
 +extern int gpu_ready;
 +int gpu_open(void *(*alloc)(size_t bytes));
 +void video_gpu_allow(int on);
++void video_gpu_wrong(void);          /* the comparison failed: the CPU draws from now on */
++int gpu_compare(const GpuSet *s, const uint32_t *got, int stride, const uint8_t *curve); /* logs; 0: too different */
 +const GpuSet *video_gpu_take(void);  /* the display's: the picture to draw, NULL if its pixels are in main (video_copy_frame) */
 diff --git a/runtime/gpu_shader.h b/runtime/gpu_shader.h
 new file mode 100644
@@ -3227,7 +3230,7 @@ index 99ef080..df3c0ba 100644
  /* Tests: the rows' scroll (layer rows), and the row whose choice list is open (-1: none). */
  float tmenu_offset(void);
 diff --git a/runtime/video.c b/runtime/video.c
-index ce36efb..6e97a3d 100644
+index ce36efb..58bafc5 100644
 --- a/runtime/video.c
 +++ b/runtime/video.c
 @@ -10,8 +10,16 @@
@@ -3298,8 +3301,8 @@ index ce36efb..6e97a3d 100644
 +static int mix_fast_on; /* mix_fast.h */
 +static void *gpu_plain_alloc(size_t n) { return SDL_calloc(1, n); }
 +static int defer_on, bands_on, bands_busy, reuse_bottom = 1, rhythm_on = 1, gpu_on = 1, gpu_rest;
-+static unsigned frames_gpu;
-+static SDL_AtomicInt gpu_allowed;
++static unsigned frames_gpu, gpu_dropped;
++static SDL_AtomicInt gpu_allowed, gpu_wrong;
 +static uint8_t **draw_lcdc = lcdc;
 +void video_vram_changed(void);
 +/* The renderer's parts timed (EGG_RENDER_PROFILE): one frame in fifteen, as the clock's reads cost the Vita more than
@@ -3827,7 +3830,7 @@ index ce36efb..6e97a3d 100644
      if (memcmp(&now.eng, &ref->eng, sizeof now.eng)) {
          const uint8_t *a = (const uint8_t *)&ref->eng, *b = (const uint8_t *)&now.eng;
          size_t k = 0;
-@@ -5246,14 +5371,454 @@ static int frame_skipped(void) {
+@@ -5246,14 +5371,506 @@ static int frame_skipped(void) {
  }
  
  static void side_line(void *ctx) {
@@ -4061,7 +4064,58 @@ index ce36efb..6e97a3d 100644
 +static int gpu_wanted(void) {
 +    const Engine *a = &engines[0];
 +    return (io_get16(0x304) >> 15 & 1) && present_from == SS_FROM_WIDE && present_alone && !hd_on && !movie_frame && !a->rows && !a->party && !a->sliding &&
-+           !a->sel_shift && !a->clouds && !a->still_bgs && SCREEN_W + 2 * a->margin <= GPU_W && !ss_pauses() && SDL_GetAtomicInt(&gpu_allowed);
++           !a->sel_shift && !a->clouds && !a->still_bgs && SCREEN_W + 2 * a->margin <= GPU_W && !ss_pauses() && SDL_GetAtomicInt(&gpu_allowed) && !SDL_GetAtomicInt(&gpu_wrong);
++}
++
++/* A few of the GPU's pictures (the first ones, then one every so many) are drawn by the CPU too, whole and before the
++ * threads begin, for the display to compare: a console's GPU cannot be tried here. */
++static void gpu_reference(void) {
++    static uint32_t want[GPU_W * SCREEN_H];
++    static uint16_t marks[3][SCREEN_H][SCREEN_W];
++    static unsigned nth;
++    nth++;
++    if (nth != 1 && nth != 30 && nth != 200 && nth != 1000 && nth % 5000) return;
++    const Engine was = engines[0];
++    const uint32_t map = marker_map;
++    const int seen = marker_seen, box = top_box_now, bld_seen = room_bld_seen[0];
++    static __typeof__(room_bld[0]) bld;
++    memcpy(&bld, &room_bld[0], sizeof bld);
++    memcpy(marks[0], marker_now, sizeof marker_now), memcpy(marks[1], marker_held, sizeof marker_held), memcpy(marks[2], marker_left, sizeof marker_left);
++    gpu_now = 0;
++    draw_kept(0);
++    gpu_now = 1;
++    for (int y = 0; y < SCREEN_H; y++) memcpy(&want[y * GPU_W], &frame[0][y * VIDEO_LINE_MAX], (size_t)gpu_set->w * 4);
++    engines[0] = was;
++    marker_map = map, marker_seen = seen, top_box_now = box, room_bld_seen[0] = bld_seen;
++    memcpy(&room_bld[0], &bld, sizeof bld);
++    memcpy(marker_now, marks[0], sizeof marker_now), memcpy(marker_held, marks[1], sizeof marker_held), memcpy(marker_left, marks[2], sizeof marker_left);
++    gpu_set->want = want;
++}
++
++void video_gpu_wrong(void) { SDL_SetAtomicInt(&gpu_wrong, 1); }
++
++int gpu_compare(const GpuSet *s, const uint32_t *got, int stride, const uint8_t *curve) {
++    static uint8_t of[SCREEN_H][GPU_W]; /* 1 + the kind of piece that drew it; 9 the CPU's */
++    unsigned px[10] = {0}, bad[10] = {0}, all = 0, wrong = 0;
++    int bx = -1, by = -1;
++    memset(of, 0, sizeof of);
++    for (int b = 0; b < GPU_LISTS; b++) {
++        for (int i = 0; i < s->n[b]; i++) for (int y = s->quad[b][i].y0; y < s->quad[b][i].y1; y++) memset(&of[y][s->quad[b][i].x0], 1 + s->quad[b][i].kind, (size_t)(s->quad[b][i].x1 - s->quad[b][i].x0));
++        for (int i = 0; i < s->rects[b]; i++) for (int y = s->rect[b][i].y0; y < s->rect[b][i].y1; y++) memset(&of[y][s->rect[b][i].x0], 9, (size_t)(s->rect[b][i].x1 - s->rect[b][i].x0));
++    }
++    for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < s->w; x++) {
++        uint32_t w = s->want[y * GPU_W + x], g = got[y * stride + x];
++        w = curve[w & 0xFF] | (uint32_t)curve[w >> 8 & 0xFF] << 8 | (uint32_t)curve[w >> 16 & 0xFF] << 16;
++        int d = (w ^ g) & 0xFFFFFF ? 1 : 0;
++        px[of[y][x]]++, all++;
++        if (!d) continue;
++        if (!wrong++) bx = x, by = y;
++        bad[of[y][x]]++;
++    }
++    rt_log("gpu check: %u of %u pixels differ from the CPU's", wrong, all);
++    for (int k = 0; k < 10; k++) if (bad[k]) rt_log("gpu check: %s %d: %u of %u differ", !k ? "nobody's" : k == 9 ? "the CPU's" : "kind", k - 1, bad[k], px[k]);
++    if (wrong) rt_log("gpu check: row %d column %d: %08x, the CPU's %08x", by, bx, (unsigned)got[by * stride + bx], (unsigned)s->want[by * GPU_W + bx]);
++    return wrong <= all / 50;
 +}
 +
 +/* 1: the kept frame is being drawn by the threads. */
@@ -4085,6 +4139,7 @@ index ce36efb..6e97a3d 100644
 +    if (gpu_rest) gpu_rest--;
 +    gpu_now = gpu_ready && gpu_on && !gpu_rest && gpu_wanted();
 +    if (gpu_now) gpu_begin();
++    if (gpu_now && !render_check) gpu_reference();
 +    bottom_compare();
 +    bands_cut();
 +    if (render_check) {
@@ -4283,7 +4338,7 @@ index ce36efb..6e97a3d 100644
      if (line == 0) hd_on = gfxmod_hd_scale() > 0;
      if (line && engines_apart && own_rows(&engines[0], line) && own_rows(&engines[1], line) && strips_side(side_line, &line)) {
          draw_engine_rows(&engines[0], line);
-@@ -5330,9 +5895,35 @@ static void ui_to_edges(int w, int rows, int shown) {
+@@ -5330,9 +5947,41 @@ static void ui_to_edges(int w, int rows, int shown) {
  }
  
  void video_end_frame(void) {
@@ -4308,19 +4363,25 @@ index ce36efb..6e97a3d 100644
 +    if (drawn_by_gpu) {
 +        frames_gpu++;
 +        for (int k = 0; k < GPU_LISTS; k++) gpu_quads += (unsigned)gpu_set->n[k];
++        if (gpu_set->broken || !ss_wide_alone() || ss_pauses()) { /* not to be shown so: the next one, by the CPU (gpu_wanted goes by what it leaves) */
++            gpu_rest = gpu_set->broken ? 120 : 2, gpu_set->broken = 0;
++            bottom_known = 0; /* this one's bottom screen is not shown either */
++            gpu_dropped++;
++            return;
++        }
 +#ifndef __vita__
 +        gpu_check_draw(gpu_set, frame[0], VIDEO_LINE_MAX); /* no backend here (tests): read back */
++        static uint8_t same[256];
++        for (int i = 0; i < 256; i++) same[i] = (uint8_t)i;
++        if (gpu_set->want && !gpu_compare(gpu_set, frame[0], VIDEO_LINE_MAX, same)) video_gpu_wrong();
 +        drawn_by_gpu = 0;
-+#else
-+        if (gpu_set->broken) gpu_rest = 120;
-+        if (gpu_set->broken || !ss_wide_alone() || ss_pauses()) { gpu_set->broken = 0; return; } /* not to be shown so: the next one, by the CPU */
 +#endif
 +    }
 +    if ((render_check || profile_on) && ++log_frames == 60) {
          log_frames = 0;
          if (render_check) {
              uint64_t ref_t = check_ref_by[0] + check_ref_by[1], new_t = check_new_by[0] + check_new_by[1];
-@@ -5341,12 +5932,22 @@ void video_end_frame(void) {
+@@ -5341,12 +5990,22 @@ void video_end_frame(void) {
              check_lines_by[0] = check_lines_by[1] = check_bad_by[0] = check_bad_by[1] = 0;
              check_ref_by[0] = check_ref_by[1] = check_new_by[0] = check_new_by[1] = 0;
          }
@@ -4335,8 +4396,8 @@ index ce36efb..6e97a3d 100644
                     (int)(prof[PROF_LINE_B] * us), (int)(prof[PROF_FRAME_START] * us));
 +            rt_log("mix: %u pixels fast, %u slow a frame", mix_fast_px / (60 / PROFILE_EVERY), mix_slow_px / (60 / PROFILE_EVERY)), mix_fast_px = mix_slow_px = 0;
 +            rt_log("lines: %u flushes in 60 drawn frames, %u early", flushes, flushes_early), flushes = flushes_early = 0;
-+            if (frames_gpu) rt_log("gpu: %u frames, %u%% of their pixels, %u pieces each", frames_gpu, (unsigned)(gpu_px / ((gpu_px + gpu_cpu_px) / 100 + 1)), gpu_quads / frames_gpu);
-+            frames_gpu = gpu_px = gpu_cpu_px = gpu_quads = 0;
++            if (frames_gpu) rt_log("gpu: %u frames, %u%% of their pixels, %u pieces each, %u dropped", frames_gpu, (unsigned)(gpu_px / ((gpu_px + gpu_cpu_px) / 100 + 1)), gpu_quads / frames_gpu, gpu_dropped);
++            gpu_dropped = frames_gpu = gpu_px = gpu_cpu_px = gpu_quads = 0;
 +            if (frames_bands) rt_log("beside the game: %u frames, %.1f ms each, bottom screen as it was in %u, %u VRAM pages copied a frame, %u frames skipped meanwhile", frames_bands,
 +                                     (double)bands_ns / 1e6 / frames_bands, frames_reused, pages_copied / frames_bands, frames_busy);
 +            if (frames_bands) rt_log("beside, the game's part: %.1f ms to begin, %.1f to end, %.1f helping; rhythm 1 of %d", (double)sync_start_ns / 1e6 / frames_bands,
@@ -4346,7 +4407,7 @@ index ce36efb..6e97a3d 100644
              SDL_memset(prof_by, 0, sizeof prof_by);
          }
      }
-@@ -5357,21 +5958,27 @@ void video_end_frame(void) {
+@@ -5357,21 +6016,27 @@ void video_end_frame(void) {
      const Engine *et = &engines[a_top ? 0 : 1];
      int m = et->margin, mb = eb->margin, w = SCREEN_W + 2 * m;
      int rows = et->rows, h = SCREEN_H + 2 * rows; /* the top screen's picture, with the zoom out's rows */
@@ -4378,7 +4439,7 @@ index ce36efb..6e97a3d 100644
      present_main_h = main_from == SS_FROM_WIDE ? h : SCREEN_H;
      present_party_on = et->party && present_main_w == w; /* the field: main is the wide picture */
      for (int y = 0; present_party_on && y < h; y++) {
-@@ -5431,7 +6038,7 @@ void video_end_frame(void) {
+@@ -5431,7 +6096,7 @@ void video_end_frame(void) {
                  if (u) present_hd_main[i].below = (uint16_t)((u >> 3 & 31) | (u >> 11 & 31) << 5 | (u >> 19 & 31) << 10);
              }
          }
@@ -4387,7 +4448,7 @@ index ce36efb..6e97a3d 100644
          hd_stamp++;
      }
      present_bottom_top_on = eb->track_top;
-@@ -5453,10 +6060,14 @@ void video_end_frame(void) {
+@@ -5453,10 +6118,14 @@ void video_end_frame(void) {
  int video_copy_frame(uint32_t *top, uint32_t *bottom, uint32_t *main, int *main_h, uint32_t *party, int *party_on, uint32_t *still,
                       int *still_on, VideoStill *still_at, uint32_t *ui, int *ui_on, VideoHdFrame *hd) {
      SDL_LockMutex(present_lock);
@@ -4405,7 +4466,7 @@ index ce36efb..6e97a3d 100644
      *ui_on = present_ui_on;
      if (present_ui_on) memcpy(ui, present_ui, (size_t)w * present_ui_h * 4);
      if (present_bottom_top_on) shown_bottom_top = present_bottom_top;
-@@ -5497,6 +6108,9 @@ uint64_t video_frame_serial(int *camera_dx, int *camera_dy, int *cut, uint64_t *
+@@ -5497,6 +6166,9 @@ uint64_t video_frame_serial(int *camera_dx, int *camera_dy, int *cut, uint64_t *
  }
  
  void video_state(RtStateIO *s) {

@@ -1,6 +1,6 @@
 --- a/src/render/vitagxm/SDL_render_vita_gxm.c
 +++ b/src/render/vitagxm/SDL_render_vita_gxm.c
-@@ -1201,6 +1201,35 @@
+@@ -1201,6 +1201,45 @@
      return surface;
  }
  
@@ -31,6 +31,16 @@
 +    data->drawstate.viewport_dirty = true;
 +    data->drawstate.cliprect_dirty = true;
 +    data->drawstate.cliprect_enabled_dirty = true;
++}
++
++// ct-vita: a target texture's pixels, once the GPU is done with them; stride in pixels
++const Uint32 *VITA_GXM_ForeignPixels(SDL_Renderer *renderer, SDL_Texture *texture, int *stride)
++{
++    VITA_GXM_RenderData *data = (VITA_GXM_RenderData *)renderer->internal;
++    VITA_GXM_TextureData *vita_texture = (VITA_GXM_TextureData *)texture->internal;
++    sceGxmFinish(data->gxm_context);
++    *stride = (texture->w + 7) & ~7;
++    return (const Uint32 *)sceGxmTextureGetData(&vita_texture->tex->gxm_tex);
 +}
 +
  static bool VITA_GXM_RenderPresent(SDL_Renderer *renderer)

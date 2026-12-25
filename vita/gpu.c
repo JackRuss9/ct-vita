@@ -19,6 +19,7 @@
 
 void VITA_GXM_ForeignBegin(SDL_Renderer *renderer, SceGxmContext **context, SceGxmShaderPatcher **patcher);
 void VITA_GXM_ForeignEnd(SDL_Renderer *renderer);
+const Uint32 *VITA_GXM_ForeignPixels(SDL_Renderer *renderer, SDL_Texture *texture, int *stride);
 void VITA_GXM_ForeignPatcher(SDL_Renderer *renderer, SceGxmShaderPatcher **patcher);
 
 enum { MAX_QUADS = 1500, V_BYTES = MAX_QUADS * 4 * (int)sizeof(GpuVert) };
@@ -242,6 +243,25 @@ int vita_gpu_start(SDL_Renderer *ren) {
 
 static int sets_known[GPU_SETS];
 
+static void save(const char *path, const uint32_t *px, int w, int stride) {
+    SDL_Surface *p = SDL_CreateSurfaceFrom(w, 192, SDL_PIXELFORMAT_XBGR8888, (void *)(uintptr_t)px, stride * 4);
+    if (p) SDL_SaveBMP(p, path), SDL_DestroySurface(p);
+}
+
+/* The picture just drawn against the CPU's (video.c's gpu_reference). Too different: both are kept to be looked at, and
+ * the CPU draws from now on. */
+static void check(SDL_Renderer *ren, const GpuSet *s, const uint8_t *curve) {
+    static uint32_t got[GPU_W * 192];
+    int stride;
+    const uint32_t *px = VITA_GXM_ForeignPixels(ren, SDL_GetRenderTarget(ren), &stride);
+    if (!px) return;
+    for (int y = 0; y < 192; y++) memcpy(&got[y * GPU_W], &px[y * stride], (size_t)s->w * 4);
+    if (gpu_compare(s, got, GPU_W, curve)) return;
+    video_gpu_wrong();
+    save(VITA_DATA_DIR "gpu-got.bmp", got, s->w, GPU_W), save(VITA_DATA_DIR "gpu-want.bmp", s->want, s->w, GPU_W);
+    rt_log("gpu: the CPU draws from now on; " VITA_DATA_DIR "gpu-got.bmp and gpu-want.bmp show why");
+}
+
 /* Into the target texture set in ren, w x h pixels. curve: 256 bytes, the Color setting's. */
 void vita_gpu_draw(SDL_Renderer *ren, const GpuSet *s, int w, int h, const uint8_t *curve) {
     int i = s->index;
@@ -292,4 +312,5 @@ void vita_gpu_draw(SDL_Renderer *ren, const GpuSet *s, int w, int h, const uint8
     }
     VITA_GXM_ForeignEnd(ren);
     gpu_drawn++, gpu_drawn_quads += (unsigned)(quads + rects);
+    if (s->want) check(ren, s, curve);
 }

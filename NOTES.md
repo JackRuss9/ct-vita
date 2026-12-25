@@ -156,3 +156,8 @@ the game thread and a drawn one 25 ms more, with the game waiting for it.
 
 - **Why no shader compiled** (00.10, 00.11): `shark_compile_shader_extended` takes the source's length in the variable where it leaves the program's, and it was given 0: an empty source, "fatal internal error" whatever the options. The notes of 00.11 on the vertex shader are therefore moot; the plainer one stays.
 - How often the game itself moves things, counted on the PC in frames of 60: characters in a house about 30, the world map's scroll while walking some 45 (its clouds included), its birds 60. So the DS shows 60 pictures a second, with characters at 30.
+
+## 00.13
+
+- 00.12 compiled every shader, then showed nothing more once a new game began: `end_frame` drops a GPU picture whose scene has changed (from the field to the name entry), and left before renewing `present_alone`, which `gpu_wanted` goes by, so every later picture was made by the GPU and dropped. After a drop the next one is the CPU's (`gpu_rest`), and the bottom screen is not taken for shown. The PC build now goes the same way; it did not, which hid this.
+- A few of the GPU's pictures (1st, 30th, 200th, 1000th, each 5000th) are drawn by the CPU too and compared on the console: "gpu check" in the log, by kind of piece. Over 2% different: `gpu-got.bmp` and `gpu-want.bmp` are kept and the CPU draws from then on.
