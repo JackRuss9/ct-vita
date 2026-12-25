@@ -102,3 +102,13 @@ the game thread and a drawn one 25 ms more, with the game waiting for it.
 - **Steam text**: `resources.bin` of the player's Steam copy is found beside the ROM, and its languages (Spanish
   among them) are listed in Settings > Language. Not tried yet for want of the file.
 - Log: `beside the game:` and `display:`.
+
+## 00.06
+
+00.05 on the console: the game at 57-60 fps nearly everywhere, 20-28 pictures a second in the field.
+
+- **Minimap**: its outline was cut out again for every picture, some 40 ms on the display thread (35 ms a window frame
+  with the minimap, 2 without): now only when the map under the marker changes (once for the whole of a walk on the map).
+- Screens the layout does not show are no longer colour-corrected and uploaded.
+- Mods on the Vita: cutscenes, music and sounds need FFmpeg, which this build leaves out; shaders need OpenGL;
+  translation patches are applied as the game is built, so not here.

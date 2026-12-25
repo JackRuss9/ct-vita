@@ -158,7 +158,7 @@ index c9be6f4..1dd0a60 100644
  
  /* ---- coprocessor 15 ---- */
 diff --git a/runtime/display.c b/runtime/display.c
-index 9372515..fa097e8 100644
+index 9372515..9a5a4e3 100644
 --- a/runtime/display.c
 +++ b/runtime/display.c
 @@ -167,7 +167,11 @@ static Setting settings[SET_COUNT] = {
@@ -256,6 +256,18 @@ index 9372515..fa097e8 100644
  /* The code doors' hint (code_hint.h): its lines on a dark box at the window's bottom left, scaled like the message
   * box, drawn again when its lines change (the mapping or the icons changed). */
  static void draw_code_hint(void) {
+@@ -827,9 +877,9 @@ static void upload_minimap(void) {
+         SDL_SetTextureBlendMode(minimap_tex, SDL_BLENDMODE_BLEND);
+     }
+     static uint32_t px[SS_MAP_W * SS_MAP_H];
+-    const uint32_t *in = color_corrected(&video_bottom_top()->rgba[0][0], SCREEN_W, SCREEN_H);
++    const uint32_t *in = color_corrected(&video_bottom_top()->rgba[SS_MAP_Y][0], SCREEN_W, SS_MAP_H);
+     for (int y = 0; y < SS_MAP_H; y++) {
+-        const uint32_t *src = &in[(SS_MAP_Y + y) * SCREEN_W + SS_MAP_X];
++        const uint32_t *src = &in[y * SCREEN_W + SS_MAP_X];
+         uint32_t *dst = &px[y * SS_MAP_W];
+         int x0 = 0, x1 = SS_MAP_W;
+         while (x0 < x1 && src[x0] == 0xFF000000u) x0++;
 @@ -1557,6 +1607,9 @@ int display_init(void) {
      primary.ren = ren;
      list_shaders();
@@ -266,7 +278,21 @@ index 9372515..fa097e8 100644
      if (SETTING(SET_WINDOW) != WINDOW_WINDOWED) last_full = SETTING(SET_WINDOW);
      if (!force_windowed) apply_window_mode(win, SETTING(SET_WINDOW));
      if (!create_textures(&primary, 7)) return 0;
-@@ -1693,6 +1746,7 @@ void display_frame(const uint32_t *const screens[3], const uint32_t *party, cons
+@@ -1676,7 +1729,12 @@ void display_frame(const uint32_t *const screens[3], const uint32_t *party, cons
+                 at[tex] = views[i];
+             }
+         }
+-        for (int i = 0; i < 3; i++) upload(at[i], i, screens[i], shown[i]);
++        for (int i = 0; i < 3; i++) {
++#ifdef __vita__
++            if (!shown[i]) continue; /* one window: a screen no layout slot has is not seen */
++#endif
++            upload(at[i], i, screens[i], shown[i]);
++        }
+         if (minimap_shown(&primary)) upload_minimap();
+         if (party_on) upload(&primary, 3, party, shown[2]);
+         if (still_on) upload(&primary, 4, still_over ? clouds_corrected(still, screens[2], width, height) : still, shown[2]);
+@@ -1693,6 +1751,7 @@ void display_frame(const uint32_t *const screens[3], const uint32_t *party, cons
      vpad_phone_frame(); /* TV mode: the pad on the phone (the TV has no touch); else its canvas freed */
      if (!second_display_tv() && !movie) vpad_draw(ren, SDL_GetDisplayContentScale(SDL_GetDisplayForWindow(primary.win)));
      draw_code_hint();
@@ -274,7 +300,7 @@ index 9372515..fa097e8 100644
      draw_message();
      draw_popup();
      if (capture_path[0]) {
-@@ -1788,6 +1842,9 @@ float display_effects_volume(void) { return volume(SET_VOL_EFFECTS); }
+@@ -1788,6 +1847,9 @@ float display_effects_volume(void) { return volume(SET_VOL_EFFECTS); }
  int display_setting_shown(int id) {
      switch (id) {
      case SET_LAYOUT: return !screen_elsewhere(); /* one screen per window */
@@ -284,7 +310,7 @@ index 9372515..fa097e8 100644
  #ifdef __ANDROID__
      case SET_DISCORD: return 0; /* no Discord app pipe to reach */
      case SET_WINDOW: return 0; /* always full screen (apply_window_mode) */
-@@ -1864,6 +1921,9 @@ const char *display_setting_label(int id, int v) {
+@@ -1864,6 +1926,9 @@ const char *display_setting_label(int id, int v) {
      }
      if (id == SET_ZOOM && v == 3 && camera_smoothing()) return "80%"; /* the guard rows take 8 of its 248 (zoom_view) */
      if (id != SET_RESOLUTION) return settings[id].labels[v];
@@ -380,7 +406,7 @@ index 3e183f6..cb8ff1e 100644
          for (int i = 0; i < npolys; i++) if (polys[i].translucent == pass) draw_poly(&polys[i], layers[back]);
      }
 diff --git a/runtime/main.c b/runtime/main.c
-index d33d22b..5855474 100644
+index d33d22b..4d027e7 100644
 --- a/runtime/main.c
 +++ b/runtime/main.c
 @@ -26,6 +26,8 @@
@@ -593,7 +619,7 @@ index d33d22b..5855474 100644
              if (cam_cut || !display_camera_smoothing()) {
                  glide_x = glide_y = (Glide){0};
              } else {
-@@ -963,16 +1041,36 @@ int main(int argc, char **argv) {
+@@ -963,16 +1041,39 @@ int main(int argc, char **argv) {
          float lag_x = display_camera_smoothing() ? glide_lag(&glide_x, now_ns) : 0;
          float lag_y = display_camera_smoothing() ? glide_lag(&glide_y, now_ns) : 0;
          if (sysmenu_is_open()) new_frame = 1; /* the layer over the game redrawn (display.c) */
@@ -618,7 +644,10 @@ index d33d22b..5855474 100644
              rt_log("fps: window %d, drawn %llu, game %llu, draw threads %d", presented, (unsigned long long)(shown_serial - drawn_from),
                     (unsigned long long)(rt_frame_count - game_frames), 1 + strips_level());
 +            if (rt_paced) sched_split_log();
-+            rt_log("display: %.1f ms a new picture taken, %.1f ms a window frame", (double)show_ns[0] / 1e6 / SDL_max(show_new, 1), (double)show_ns[1] / 1e6 / SDL_max(presented, 1));
++            extern unsigned minimap_cuts;
++            static unsigned cuts_before;
++            rt_log("display: %.1f ms a new picture taken, %.1f ms a window frame, %u minimap cutouts", (double)show_ns[0] / 1e6 / SDL_max(show_new, 1), (double)show_ns[1] / 1e6 / SDL_max(presented, 1), minimap_cuts - cuts_before);
++            cuts_before = minimap_cuts;
 +            show_ns[0] = show_ns[1] = 0, show_new = 0;
 +            extern unsigned snd_stretched;
 +            static unsigned stretched_before;
@@ -631,7 +660,7 @@ index d33d22b..5855474 100644
          }
          /* Framerate: pace the window's frames (the game runs on its own clock). */
          uint64_t frame_ns = display_frame_ns();
-@@ -1028,6 +1126,7 @@ int main(int argc, char **argv) {
+@@ -1028,6 +1129,7 @@ int main(int argc, char **argv) {
      }
      /* SDL_Quit frees what the game thread uses (the audio stream, ...): stop it first. If it does not stop
       * (code that never polls), the end of the process cleans up instead. */
@@ -677,6 +706,67 @@ index 5c3e701..e952bf0 100644
      memset(rt_io, 0, sizeof rt_io);
  }
  
+diff --git a/runtime/minimap.c b/runtime/minimap.c
+index 0b353d1..dd3fe12 100644
+--- a/runtime/minimap.c
++++ b/runtime/minimap.c
+@@ -29,6 +29,7 @@
+ #define SHADE_NEAR 12 /* parchment shaded a step off its plain colour is still parchment */
+ enum { LAYER_BG1 = 1, LAYER_BG3 = 3, LAYER_OBJ = 4, LAYER_BACKDROP = 5 };
+ 
++unsigned minimap_cuts; /* cutouts made (log) */
+ static uint8_t plain[SCREEN_H][SCREEN_W]; /* the plain parchment, as palette indexes */
+ static uint16_t plain_colors[COLORS];
+ static int plain_state; /* 0: not loaded yet, 1: loaded, -1: failed */
+@@ -152,11 +153,12 @@ static int outline_cutout(const VideoBottomTop *top, uint16_t line_color, uint8_
+         if (grid[i] == OPEN) inside++, parchment += keep[i] == 0; /* keep[] still holds parchment (0) or map */
+     if (inside < MIN_INSIDE || parchment * 2 < inside) return 0;
+     for (int i = 0; i < SS_MAP_W * SS_MAP_H; i++)
+-        keep[i] = grid[i] != OUT || top->layer[SS_MAP_Y + i / SS_MAP_W][SS_MAP_X + i % SS_MAP_W] == LAYER_OBJ;
++        keep[i] = grid[i] != OUT;
+     return 1;
+ }
+ 
+-int minimap_cutout(const VideoBottomTop *top, uint8_t *keep) {
++/* The cutout without the sprites' own pixels. */
++static int cut_map(const VideoBottomTop *top, uint8_t *keep) {
+     enum { PARCHMENT, MAP, OUTSIDE, MAP_SEEN };
+     static int16_t stack[SS_MAP_W * SS_MAP_H * 2];
+     if (!plain_state) plain_state = load_plain() ? 1 : -1;
+@@ -209,6 +211,32 @@ int minimap_cutout(const VideoBottomTop *top, uint8_t *keep) {
+         }
+     }
+     for (int i = 0; i < SS_MAP_W * SS_MAP_H; i++)
+-        keep[i] = keep[i] != OUTSIDE || top->layer[SS_MAP_Y + i / SS_MAP_W][SS_MAP_X + i % SS_MAP_W] == LAYER_OBJ;
++        keep[i] = keep[i] != OUTSIDE;
++    return 1;
++}
++
++/* The cutout is made again only when the map under the sprites changes: walking about a room only the marker moves,
++ * and on the Vita one takes some 40 ms. */
++int minimap_cutout(const VideoBottomTop *top, uint8_t *keep) {
++    static uint16_t color[SS_MAP_H][SS_MAP_W], palette[256];
++    static uint8_t layer[SS_MAP_H][SS_MAP_W], cut[SS_MAP_W * SS_MAP_H];
++    static int hofs, vofs, known, ok;
++    int same = known && hofs == top->bg3_hofs && vofs == top->bg3_vofs && !memcmp(palette, top->palette, sizeof palette);
++    for (int y = 0; y < SS_MAP_H && same; y++)
++        same = !memcmp(color[y], &top->under_color[SS_MAP_Y + y][SS_MAP_X], sizeof color[y]) &&
++               !memcmp(layer[y], &top->under_layer[SS_MAP_Y + y][SS_MAP_X], sizeof layer[y]);
++    if (!same) {
++        for (int y = 0; y < SS_MAP_H; y++) {
++            memcpy(color[y], &top->under_color[SS_MAP_Y + y][SS_MAP_X], sizeof color[y]);
++            memcpy(layer[y], &top->under_layer[SS_MAP_Y + y][SS_MAP_X], sizeof layer[y]);
++        }
++        memcpy(palette, top->palette, sizeof palette);
++        hofs = top->bg3_hofs, vofs = top->bg3_vofs, known = 1;
++        ok = cut_map(top, cut);
++        minimap_cuts++;
++    }
++    if (!ok) return 0;
++    for (int y = 0, i = 0; y < SS_MAP_H; y++)
++        for (int x = 0; x < SS_MAP_W; x++, i++) keep[i] = cut[i] || top->layer[SS_MAP_Y + y][SS_MAP_X + x] == LAYER_OBJ;
+     return 1;
+ }
 diff --git a/runtime/mix_fast.h b/runtime/mix_fast.h
 new file mode 100644
 index 0000000..6fe4f81
