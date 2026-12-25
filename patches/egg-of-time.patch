@@ -170,7 +170,7 @@ index c9be6f4..1dd0a60 100644
  
  /* ---- coprocessor 15 ---- */
 diff --git a/runtime/display.c b/runtime/display.c
-index 9372515..bdaf7ff 100644
+index 9372515..1f20695 100644
 --- a/runtime/display.c
 +++ b/runtime/display.c
 @@ -58,6 +58,10 @@
@@ -324,7 +324,7 @@ index 9372515..bdaf7ff 100644
      }
 +#ifdef __vita__
 +    if (tex == 2) {
-+        const GpuSet *set = video_gpu_take();
++        GpuSet *set = video_gpu_take();
 +        v->gpu_main = 0;
 +        if (set && !gpu_target) {
 +            float tw, th;
@@ -488,10 +488,10 @@ index dc6bf69..87dafbd 100644
          }
 diff --git a/runtime/gpu_check.c b/runtime/gpu_check.c
 new file mode 100644
-index 0000000..975cc89
+index 0000000..1b5f457
 --- /dev/null
 +++ b/runtime/gpu_check.c
-@@ -0,0 +1,138 @@
+@@ -0,0 +1,148 @@
 +/* EGG_GPU=1 with EGG_RENDER_CHECK=1 (PC): a frame's picture as the GPU draws it (gpu_lines.h), with OpenGL ES in memory,
 + * to be compared with the CPU's. The Vita draws the same lists with the same shader (ct-vita, vita/gpu.c). */
 +#if !defined(__vita__) && defined(__linux__) && !defined(__ANDROID__)
@@ -509,20 +509,20 @@ index 0000000..975cc89
 +
 +#define EGL_FNS X(eglGetDisplay) X(eglInitialize) X(eglChooseConfig) X(eglBindAPI) X(eglCreateContext) X(eglCreatePbufferSurface) X(eglMakeCurrent)
 +#define GL_FNS X(glCreateShader) X(glShaderSource) X(glCompileShader) X(glGetShaderiv) X(glGetShaderInfoLog) X(glCreateProgram) X(glAttachShader) \
-+    X(glBindAttribLocation) X(glLinkProgram) X(glUseProgram) X(glGetUniformLocation) X(glUniform1i) X(glGenTextures) X(glBindTexture) \
++    X(glBindAttribLocation) X(glLinkProgram) X(glUseProgram) X(glGetUniformLocation) X(glUniform1i) X(glUniform4fv) X(glGenTextures) X(glBindTexture) \
 +    X(glActiveTexture) X(glTexParameteri) X(glTexImage2D) X(glVertexAttribPointer) X(glEnableVertexAttribArray) X(glDrawArrays) X(glViewport) \
 +    X(glReadPixels) X(glGetError) X(glGenFramebuffers) X(glBindFramebuffer) X(glFramebufferTexture2D) X(glPixelStorei) X(glGetProgramiv)
 +#define X(f) static __typeof__(&f) p_##f;
 +EGL_FNS GL_FNS
 +#undef X
 +
-+static const char *vs = "precision highp float;\nattribute vec2 a_at, a_p; attribute vec4 a_l0, a_l1, a_l2, a_l3, a_k, a_b, a_n;\n"
-+    "varying vec4 l0, l1, l2, l3, k, b, n; varying vec2 p;\n"
++static const char *vs = "precision highp float;\nattribute vec2 a_at, a_p; attribute vec4 a_l01, a_l23;\n"
++    "varying vec4 l01, l23; varying vec2 p;\n"
 +    "void main() {\n" GPU_VERTEX_BODY "    gl_Position = vec4(a_at, 0.0, 1.0);\n}\n";
-+static const char *fs = "precision highp float;\nuniform sampler2D map, vram, pal, objs, curve;\n"
-+    "varying vec4 l0, l1, l2, l3, k, b, n; varying vec2 p;\n#define MAP_XY ra\n"
++static const char *fs = "precision highp float;\nuniform sampler2D bgs, pal, objs, curve;\nuniform vec4 u[10];\n"
++    "varying vec4 l01, l23; varying vec2 p;\n"
 +    GPU_SHADER_BODY
-+    "void main() { gl_FragColor = compose(l0, l1, l2, l3, k, b, n, p); }\n";
++    "void main() { gl_FragColor = compose(l01, l23, p); }\n";
 +
 +static GLuint shader(GLenum kind, const char *head, const char *text) {
 +    GLuint s = p_glCreateShader(kind);
@@ -539,7 +539,8 @@ index 0000000..975cc89
 +    return s;
 +}
 +
-+static GLuint tex[5], progs[GPU_KINDS];
++static GLuint tex[4], progs[GPU_KINDS];
++static GLint uniforms[GPU_KINDS];
 +
 +static int start(void) {
 +    void *egl = dlopen("libEGL.so.1", RTLD_NOW), *gl = dlopen("libGLESv2.so.2", RTLD_NOW);
@@ -559,11 +560,11 @@ index 0000000..975cc89
 +    EGLContext x = p_eglCreateContext(d, c, EGL_NO_CONTEXT, two);
 +    EGLSurface s = p_eglCreatePbufferSurface(d, c, small);
 +    if (!p_eglMakeCurrent(d, s, s, x)) return 0;
-+    p_glGenTextures(5, tex);
-+    for (int i = 0; i < 5; i++) {
++    p_glGenTextures(4, tex);
++    for (int i = 0; i < 4; i++) {
 +        p_glActiveTexture(GL_TEXTURE0 + (GLenum)i), p_glBindTexture(GL_TEXTURE_2D, tex[i]);
 +        p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST), p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-+        GLint wrap = i < 2 ? GL_REPEAT : GL_CLAMP_TO_EDGE;
++        GLint wrap = i < 1 ? GL_REPEAT : GL_CLAMP_TO_EDGE;
 +        p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap), p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap);
 +    }
 +    for (int kind = 0; kind < GPU_KINDS; kind++) {
@@ -571,21 +572,19 @@ index 0000000..975cc89
 +        snprintf(head, sizeof head, "#define LAYERS %d\n#define BLEND %d\n", kind % 4 + 1, kind / 4);
 +        GLuint prog = progs[kind] = p_glCreateProgram();
 +        p_glAttachShader(prog, shader(GL_VERTEX_SHADER, head, vs)), p_glAttachShader(prog, shader(GL_FRAGMENT_SHADER, head, fs));
-+        static const char *at[] = {"a_at", "a_p", "a_l0", "a_l1", "a_l2", "a_l3", "a_k", "a_b", "a_n"}, *names[] = {"map", "vram", "pal", "objs", "curve"};
-+        for (GLuint i = 0; i < 9; i++) p_glBindAttribLocation(prog, i, at[i]);
++        static const char *at[] = {"a_at", "a_p", "a_l01", "a_l23"}, *names[] = {"bgs", "pal", "objs", "curve"};
++        for (GLuint i = 0; i < 4; i++) p_glBindAttribLocation(prog, i, at[i]);
 +        p_glLinkProgram(prog);
 +        GLint ok;
 +        p_glGetProgramiv(prog, GL_LINK_STATUS, &ok);
 +        if (!ok) return 0;
 +        p_glUseProgram(prog);
-+        for (int i = 0; i < 5; i++) p_glUniform1i(p_glGetUniformLocation(prog, names[i]), i);
++        for (int i = 0; i < 4; i++) p_glUniform1i(p_glGetUniformLocation(prog, names[i]), i);
++        uniforms[kind] = p_glGetUniformLocation(prog, "u");
 +    }
 +    p_glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-+    uint8_t line[256];
-+    for (int i = 0; i < 256; i++) line[i] = (uint8_t)i;
-+    p_glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE, 256, 1, 0, GL_LUMINANCE, GL_UNSIGNED_BYTE, line);
 +    GLuint fb, t;
-+    p_glActiveTexture(GL_TEXTURE5), p_glGenTextures(1, &t), p_glBindTexture(GL_TEXTURE_2D, t);
++    p_glActiveTexture(GL_TEXTURE4), p_glGenTextures(1, &t), p_glBindTexture(GL_TEXTURE_2D, t);
 +    p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 +    p_glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, GPU_W, 192, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
 +    p_glGenFramebuffers(1, &fb), p_glBindFramebuffer(GL_FRAMEBUFFER, fb);
@@ -593,22 +592,27 @@ index 0000000..975cc89
 +    return 1;
 +}
 +
-+void gpu_check_draw(const GpuSet *s, uint32_t *out, int stride) {
++void gpu_check_draw(GpuSet *s, uint32_t *out, int stride) {
 +    static int on = -1;
 +    if (on < 0) on = start(), rt_log("gpu check: %s", on ? "OpenGL ES" : "no OpenGL ES here");
 +    if (!on) return;
 +    static uint32_t got[GPU_W * 192];
 +    static GpuVert v[GPU_LISTS * GPU_QUADS * 6];
-+    p_glActiveTexture(GL_TEXTURE0), p_glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE_ALPHA, 512, 512, 0, GL_LUMINANCE_ALPHA, GL_UNSIGNED_BYTE, s->vram);
-+    p_glActiveTexture(GL_TEXTURE1), p_glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE, 1024, 512, 0, GL_LUMINANCE, GL_UNSIGNED_BYTE, s->vram);
-+    p_glActiveTexture(GL_TEXTURE2), p_glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 256, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, s->pal);
-+    p_glActiveTexture(GL_TEXTURE3), p_glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, GPU_W, 192, 0, GL_RGBA, GL_UNSIGNED_BYTE, s->objs);
++    static const GpuQuad *of[GPU_LISTS * GPU_QUADS];
++    uint8_t same[256];
++    for (int i = 0; i < 256; i++) same[i] = (uint8_t)i;
++    gpu_textures(s, same);
++    p_glActiveTexture(GL_TEXTURE0), p_glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE, GPU_BGS_W, GPU_MAP, 0, GL_LUMINANCE, GL_UNSIGNED_BYTE, s->bgs);
++    p_glActiveTexture(GL_TEXTURE1), p_glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 256, 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, s->pal);
++    p_glActiveTexture(GL_TEXTURE2), p_glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, GPU_W, 192, 0, GL_RGBA, GL_UNSIGNED_BYTE, s->objs);
++    p_glActiveTexture(GL_TEXTURE3), p_glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE, 256, 2, 0, GL_LUMINANCE, GL_UNSIGNED_BYTE, s->curve);
 +    int n = 0, from[GPU_KINDS + 1];
 +    for (int kind = 0; kind < GPU_KINDS; kind++) {
 +        from[kind] = n;
 +        for (int b = 0; b < GPU_LISTS; b++) for (int i = 0; i < s->n[b]; i++) {
 +            if (s->quad[b][i].kind != kind) continue;
 +            GpuVert c[4];
++            of[n / 6] = &s->quad[b][i];
 +            gpu_verts(&s->quad[b][i], c, 2.0f / GPU_W, 2.0f / 192);
 +            v[n++] = c[0], v[n++] = c[1], v[n++] = c[2], v[n++] = c[2], v[n++] = c[1], v[n++] = c[3];
 +        }
@@ -616,10 +620,16 @@ index 0000000..975cc89
 +    from[GPU_KINDS] = n;
 +    p_glViewport(0, 0, GPU_W, 192);
 +#define ATTR(i, field, size, type) p_glVertexAttribPointer(i, size, type, GL_FALSE, sizeof *v, (const char *)v + offsetof(GpuVert, field)), p_glEnableVertexAttribArray(i)
-+    ATTR(0, at, 2, GL_FLOAT), ATTR(1, x, 2, GL_SHORT), ATTR(2, l[0], 4, GL_SHORT), ATTR(3, l[1], 4, GL_SHORT), ATTR(4, l[2], 4, GL_SHORT);
-+    ATTR(5, l[3], 4, GL_SHORT), ATTR(6, k, 4, GL_UNSIGNED_SHORT), ATTR(7, b, 4, GL_UNSIGNED_SHORT), ATTR(8, n, 4, GL_UNSIGNED_SHORT);
-+    for (int kind = 0; kind < GPU_KINDS; kind++)
-+        if (from[kind + 1] > from[kind]) p_glUseProgram(progs[kind]), p_glDrawArrays(GL_TRIANGLES, from[kind], from[kind + 1] - from[kind]);
++    ATTR(0, at, 2, GL_FLOAT), ATTR(1, x, 2, GL_SHORT), ATTR(2, l[0], 4, GL_SHORT), ATTR(3, l[2], 4, GL_SHORT);
++    for (int kind = 0; kind < GPU_KINDS; kind++) {
++        if (from[kind + 1] > from[kind]) p_glUseProgram(progs[kind]);
++        for (int i = from[kind], j; i < from[kind + 1]; i = j) {
++            for (j = i + 6; j < from[kind + 1] && gpu_alike(of[i / 6], of[j / 6]); j += 6) {}
++            float u[GPU_UNIFORMS][4];
++            gpu_uniforms(of[i / 6], u);
++            p_glUniform4fv(uniforms[kind], GPU_UNIFORMS, &u[0][0]), p_glDrawArrays(GL_TRIANGLES, i, j - i);
++        }
++    }
 +    p_glReadPixels(0, 0, GPU_W, 192, GL_RGBA, GL_UNSIGNED_BYTE, got);
 +    for (int b = 0; b < GPU_LISTS; b++) for (int i = 0; i < s->n[b]; i++) { /* the pieces it drew; the rest is there */
 +        const GpuQuad *q = &s->quad[b][i];
@@ -632,15 +642,16 @@ index 0000000..975cc89
 +#endif
 diff --git a/runtime/gpu_lines.h b/runtime/gpu_lines.h
 new file mode 100644
-index 0000000..7b6e51a
+index 0000000..4e08830
 --- /dev/null
 +++ b/runtime/gpu_lines.h
-@@ -0,0 +1,251 @@
+@@ -0,0 +1,357 @@
 +/* The top screen drawn by the GPU (included by video.c, after mix_fast.h).
 + *
 + * The threads that draw a frame beside the game (bands_start) no longer fetch its BGs' pixels nor mix them: they say,
 + * for each piece of a line within which only the pixels change (mix_strip's segments), where each BG's map and tiles
-+ * are, its scroll, its place among the others and the blending, and a shader does the rest from a copy of the VRAM.
++ * are, its scroll, its place among the others and the blending, and a shader does the rest from the maps' pixels, kept
++ * in a texture whose tiles are drawn as they change (gpu_textures, on the display's thread, from a copy of the VRAM).
 + * The sprites are still drawn here, into a texture. What is out of the ordinary (an effect's line, a text box's, the
 + * screen's side columns, whose pixels decide what the margins show) is drawn as before and goes in another texture.
 + * EGG_GPU=1 with EGG_RENDER_CHECK=1 compares both on a PC (gpu_check.c). */
@@ -657,8 +668,9 @@ index 0000000..7b6e51a
 +int gpu_open(void *(*alloc)(size_t bytes)) {
 +    for (int i = 0; i < GPU_SETS; i++) {
 +        GpuSet *s = &gpu_sets[i];
-+        s->vram = alloc(GPU_BG_BYTES), s->pal = alloc(256 * 4), s->objs = alloc(GPU_W * SCREEN_H * 4), s->cpu = alloc(GPU_W * SCREEN_H * 4);
-+        if (!s->vram || !s->pal || !s->objs || !s->cpu) return 0;
++        s->bgs = alloc(GPU_BGS_W * GPU_MAP), s->pal = alloc(256 * 2 * 4), s->objs = alloc(GPU_W * SCREEN_H * 4), s->cpu = alloc(GPU_W * SCREEN_H * 4), s->curve = alloc(256 * 2);
++        s->vram = SDL_calloc(1, GPU_BG_BYTES), s->tile = SDL_calloc(GPU_SLOTS, sizeof *s->tile);
++        if (!s->bgs || !s->pal || !s->objs || !s->cpu || !s->curve || !s->vram || !s->tile) return 0;
 +        memset(gpu_dirty[i], 1, sizeof gpu_dirty[i]);
 +        s->index = i;
 +    }
@@ -673,22 +685,18 @@ index 0000000..7b6e51a
 +    do next = (next + 1) % GPU_SETS; while (next == gpu_shown || next == gpu_taken || next == gpu_before);
 +    SDL_UnlockMutex(present_lock);
 +    GpuSet *s = gpu_set = &gpu_sets[next];
-+    static uint8_t *mapped[32];
 +    for (int i = 0; i < 32; i++) {
 +        uint8_t *p = abg[i];
 +        if (!gpu_dirty[next][i] && gpu_mapped[next][i] == p) continue;
-+        gpu_dirty[next][i] = 0, gpu_mapped[next][i] = p;
++        gpu_dirty[next][i] = 0, gpu_mapped[next][i] = p, s->page[i]++;
 +        if (p) memcpy(s->vram + i * PAGE, p, PAGE);
 +        else memset(s->vram + i * PAGE, 0, PAGE);
 +    }
-+    (void)mapped;
-+    uint32_t pal[256];
 +    for (int i = 0; i < 256; i++) {
 +        uint16_t c;
 +        memcpy(&c, rt_palette + i * 2, 2);
-+        pal[i] = (c & 31) | (uint32_t)(c >> 5 & 31) << 8 | (uint32_t)(c >> 10 & 31) << 16;
++        s->colors[i] = (c & 31) | (uint32_t)(c >> 5 & 31) << 8 | (uint32_t)(c >> 10 & 31) << 16;
 +    }
-+    memcpy(s->pal, pal, sizeof pal);
 +    for (int b = 0; b < GPU_LISTS; b++) s->n[b] = s->rects[b] = 0;
 +    s->w = SCREEN_W + 2 * engines[0].margin, s->want = NULL;
 +}
@@ -722,6 +730,125 @@ index 0000000..7b6e51a
 +    }
 +    if (n == GPU_QUADS) { s->broken = 1; return; }
 +    s->quad[b][n] = *q, s->quad[b][n].y0 = (int16_t)y, s->quad[b][n].y1 = (int16_t)(y + 1), s->n[b]++;
++}
++
++/* All its pieces there: each BG's map gets one of the places in bgs, the one it had if it still has it. */
++static void gpu_slots(GpuSet *s) {
++    uint32_t last = 0;
++    int slot = 0;
++    s->uses++;
++    for (int b = 0; b < GPU_LISTS; b++) for (int i = 0; i < s->n[b]; i++) {
++        GpuQuad *q = &s->quad[b][i];
++        for (int k = 0; k < 4; k++) {
++            if ((q->k[k] & 31) == 31 && (q->k[k] >> 5 & 31) == 31) continue;
++            uint32_t key = 1u << 31 | (uint32_t)q->l[k][3] << 8 | (uint32_t)q->l[k][2];
++            if (key != last) {
++                int old = 0;
++                for (slot = 0; slot < GPU_SLOTS && s->slot_key[slot] != key; slot++) if (s->slot_used[slot] < s->slot_used[old]) old = slot;
++                if (slot == GPU_SLOTS) {
++                    slot = old;
++                    if (s->slot_used[slot] == s->uses) { s->broken = 1; return; } /* more maps than places */
++                    s->slot_key[slot] = key;
++                    memset(s->tile[slot], 0, sizeof s->tile[slot]);
++                }
++                s->slot_used[slot] = s->uses, last = key;
++            }
++            q->l[k][2] = (int16_t)slot;
++        }
++    }
++}
++
++/* A tile's 8 x 8 pixels into bgs: map entry e, at t. */
++static void gpu_tile(uint8_t *to, const uint8_t *t, uint32_t e) {
++    uint32_t pal = (e >> 12) << 4;
++    for (int y = 0; y < 8; y++, to += GPU_BGS_W) {
++        uint32_t v, w[2];
++        memcpy(&v, t + 4 * (e & 0x800 ? 7 - y : y), 4);
++        for (int i = 0; i < 2; i++) { /* four bits to eight, and the palette's row where they are not 0 */
++            uint32_t p = v >> (16 * i) & 0xFFFF;
++            p = (p | p << 8) & 0x00FF00FF, p = (p | p << 4) & 0x0F0F0F0F;
++            w[i] = p | ((p + 0x0F0F0F0F) >> 4 & 0x01010101) * pal;
++        }
++        if (e & 0x400) { uint32_t t0 = __builtin_bswap32(w[1]); w[1] = __builtin_bswap32(w[0]), w[0] = t0; }
++        memcpy(to, w, 8);
++    }
++}
++
++void gpu_textures(GpuSet *s, const uint8_t *curve) {
++    for (int i = 0; i < 256; i++) s->curve[i] = curve[i];
++    for (int i = 0; i < 32; i++) s->curve[256 + i] = curve[i << 3 | i >> 2];
++    for (int i = 0; i < 256; i++) {
++        uint32_t c = s->colors[i], r = c & 31, g = c >> 8 & 31, b = c >> 16 & 31;
++        s->pal[i] = c, s->pal[256 + i] = curve[r << 3 | r >> 2] | (uint32_t)curve[g << 3 | g >> 2] << 8 | (uint32_t)curve[b << 3 | b >> 2] << 16;
++    }
++    s->drawn = 0;
++    for (int b = 0; b < GPU_LISTS; b++) for (int i = 0; i < s->n[b]; i++) {
++        const GpuQuad *q = &s->quad[b][i];
++        for (int k = 0; k < 4; k++) {
++            if ((q->k[k] & 31) == 31 && (q->k[k] >> 5 & 31) == 31) continue;
++            int slot = q->l[k][2], flags = q->l[k][3] & 3, broad = flags & 1, tall = flags >> 1;
++            uint32_t map = (s->slot_key[slot] & 0xFF) << 11, tiles = (uint32_t)(q->l[k][3] >> 2) << 14;
++            int tx0 = (q->l[k][0] + q->x0) >> 3, tx1 = (q->l[k][0] + q->x1 - 1) >> 3;
++            int ty0 = (q->l[k][1] + q->y0) >> 3, ty1 = (q->l[k][1] + q->y1 - 1) >> 3;
++            for (int ty = ty0; ty <= ty1; ty++) {
++                uint32_t row = map + ((uint32_t)(ty & 31) << 6) + (tall && (ty & 32) ? 0x800u << broad : 0);
++                for (int tx = tx0; tx <= tx1; tx++) {
++                    uint16_t e;
++                    memcpy(&e, s->vram + ((row + ((uint32_t)(tx & 31) << 1) + (broad && (tx & 32) ? 0x800 : 0)) & (GPU_BG_BYTES - 1)), 2);
++                    uint32_t at = (tiles + (uint32_t)(e & 0x3FF) * 32) & (GPU_BG_BYTES - 1);
++                    uint32_t from = e | ((s->page[at >> 14] & 0x7FFF) | 0x8000) << 16, *was = &s->tile[slot][(ty & 63) * 64 + (tx & 63)];
++                    if (*was == from) continue;
++                    *was = from, s->drawn++;
++                    gpu_tile(s->bgs + (ty & 63) * 8 * GPU_BGS_W + slot * GPU_MAP + (tx & 63) * 8, s->vram + at, e);
++                }
++            }
++        }
++    }
++}
++
++/* Of the line's sprites in columns a..b-1: whether there are, some with their own alpha, some translucent. */
++static void gpu_sprites(const ObjLine *o, int a, int b, int *any, int *odd, int *semi) {
++    int x = a;
++#ifdef __ARM_NEON
++    uint8x8_t any8 = vdup_n_u8(0), odd8 = any8, semi8 = any8;
++    for (; x + 8 <= b; x += 8) {
++        uint8x8_t here = vmovn_u16(vcltq_s16(vreinterpretq_s16_u16(vld1q_u16(&o->color[x])), vdupq_n_s16(0))), al = vld1_u8(&o->alpha[x]);
++        any8 = vorr_u8(any8, here);
++        odd8 = vorr_u8(odd8, vand_u8(here, vclt_u8(al, vdup_n_u8(0xFE))));
++        semi8 = vorr_u8(semi8, vand_u8(here, vceq_u8(al, vdup_n_u8(0xFE))));
++    }
++    *any = vget_lane_u64(vreinterpret_u64_u8(any8), 0) != 0, *odd = vget_lane_u64(vreinterpret_u64_u8(odd8), 0) != 0;
++    *semi = vget_lane_u64(vreinterpret_u64_u8(semi8), 0) != 0;
++#else
++    *any = *odd = *semi = 0;
++#endif
++    for (; x < b; x++) {
++        int here = o->color[x] >> 15;
++        *any |= here, *odd |= here & (o->alpha[x] < 0xFE), *semi |= here & (o->alpha[x] == 0xFE);
++    }
++}
++
++/* The line's sprites as the shader takes them; w: to the next multiple of 8. */
++static void gpu_sprite_row(const ObjLine *o, uint32_t *to, int w) {
++#ifdef __ARM_NEON
++    uint32_t px[GPU_W];
++    const uint16x8_t five = vdupq_n_u16(31);
++    for (int x = 0; x < w; x += 8) {
++        uint16x8_t c = vld1q_u16(&o->color[x]);
++        uint8x8_t here = vmovn_u16(vcltq_s16(vreinterpretq_s16_u16(c), vdupq_n_s16(0))), pr = vand_u8(vld1_u8(&o->prio[x]), vdup_n_u8(3));
++        uint8x8_t semi = vand_u8(vceq_u8(vld1_u8(&o->alpha[x]), vdup_n_u8(0xFE)), vdup_n_u8(32)), win = vld1_u8(&o->win[x]);
++        uint8x8x4_t p;
++        p.val[0] = vmovn_u16(vandq_u16(c, five)), p.val[1] = vmovn_u16(vandq_u16(vshrq_n_u16(c, 5), five)), p.val[2] = vmovn_u16(vandq_u16(vshrq_n_u16(c, 10), five));
++        p.val[3] = vorr_u8(vbsl_u8(here, vorr_u8(vmla_u8(pr, pr, vdup_n_u8(4)), semi), vdup_n_u8(31)), vand_u8(vtst_u8(win, win), vdup_n_u8(64)));
++        vst4_u8((uint8_t *)&px[x], p);
++    }
++    memcpy(to, px, (size_t)w * 4);
++#else
++    for (int x = 0; x < w; x++) {
++        uint32_t s = o->color[x], f = s >> 15 ? (uint32_t)(o->prio[x] & 3) * 5 | (uint32_t)(o->alpha[x] == 0xFE) << 5 : 31;
++        to[x] = (s & 31) | (s >> 5 & 31) << 8 | (s >> 10 & 31) << 16 | (f | (uint32_t)(o->win[x] != 0) << 6) << 24;
++    }
++#endif
 +}
 +
 +/* Whether nothing but the BGs' own columns (bg_text_steps with BG_COLS) makes this line's layers: 1. */
@@ -823,12 +950,7 @@ index 0000000..7b6e51a
 +        else can = can && !(off && c->backdrop != e->open_backdrop);
 +        uint32_t ctl_any = g.ctl | (g.winobj ? g.ctl_in : 0);
 +        int sprites = 0, odd = 0, semi = 0;
-+        if (can && !beyond && !sides && c->objs && (ctl_any & 0x10)) {
-+            for (int x = a; x < b; x++) {
-+                uint16_t here = o->color[x] >> 15;
-+                sprites |= here, odd |= here & (o->alpha[x] < 0xFE), semi |= here & (o->alpha[x] == 0xFE);
-+            }
-+        }
++        if (can && !beyond && !sides && c->objs && (ctl_any & 0x10)) gpu_sprites(o, a, b, &sprites, &odd, &semi);
 +        GpuQuad p = base;
 +        for (int bg = 0; bg < 4 && can && !beyond; bg++) if ((from[bg] > a || to[bg] < b) && !(to[bg] <= a || from[bg] >= b)) can = 0; /* a layer ends within */
 +        if (can && !sides && !odd) {
@@ -864,14 +986,8 @@ index 0000000..7b6e51a
 +                p.n[1] = c->backdrop & 0x7FFF;
 +                if (p.kind >= 4) p.n[2] = (uint16_t)(c->evas[side] | c->evbs[side] << 5), p.n[3] = (uint16_t)(c->evy | c->effects[side] << 5);
 +                if ((sprites || g.winobj) && !sprites_row) { /* the line's sprites, once */
-+                    uint32_t px[GPU_W];
 +                    sprites_row = 1;
-+                    for (int x = 0; x < x1; x++) {
-+                        uint32_t s = o->color[x], f = (uint32_t)(o->win[x] != 0) << 4;
-+                        if (s >> 15) f |= 1 | (uint32_t)(o->prio[x] & 3) << 1 | (uint32_t)(o->alpha[x] == 0xFE) << 3;
-+                        px[x] = (s & 31) | (s >> 5 & 31) << 8 | (s >> 10 & 31) << 16 | f << 24;
-+                    }
-+                    memcpy(&gpu_set->objs[y * GPU_W], px, (size_t)x1 * 4);
++                    gpu_sprite_row(o, &gpu_set->objs[y * GPU_W], (x1 + 7) & ~7);
 +                }
 +            }
 +            gpu_add_quad(e, y, &p);
@@ -889,36 +1005,45 @@ index 0000000..7b6e51a
 +}
 diff --git a/runtime/gpu_set.h b/runtime/gpu_set.h
 new file mode 100644
-index 0000000..c176456
+index 0000000..a66d5ee
 --- /dev/null
 +++ b/runtime/gpu_set.h
-@@ -0,0 +1,34 @@
+@@ -0,0 +1,44 @@
 +/* What a frame is for the GPU (gpu_lines.h fills it; gpu_check.c and the Vita's gpu.c draw it). */
 +#pragma once
 +#include <stddef.h>
 +#include <stdint.h>
 +
-+enum { GPU_W = 344 /* a texture's row, in pixels: a multiple of 8 */, GPU_LISTS = 7, GPU_QUADS = 1400, GPU_RECTS = 400, GPU_SETS = 4 };
++enum { GPU_W = 344 /* a texture's row, in pixels: a multiple of 8 */, GPU_LISTS = 7, GPU_QUADS = 1400, GPU_RECTS = 400, GPU_SETS = 4,
++       GPU_SLOTS = 8 /* maps kept drawn */, GPU_MAP = 512 /* a map's side, in pixels */, GPU_BGS_W = GPU_SLOTS * GPU_MAP };
 +
 +/* Pixels x0..x1-1, y0..y1-1 of the picture. l, by BG: the scroll (added to the pixel's place), the map's 2 KB block, and
-+ * its tiles' 16 KB block * 4 + 2 (512 rows) + 1 (512 columns); the BGs front to back. k, by BG: its key outside the
-+ * sprite window (priority * 5 + 1 + BG, the least on top; 31: not shown), inside it << 5, blended as the first target
-+ * << 10, as the second << 11. n: [0] the sprites' two targets, the backdrop's two, sprites shown outside and inside,
-+ * blending outside and inside, and whether the sprite texture counts; [1] the backdrop; [2] eva | evb << 5;
-+ * [3] evy | effect << 5. */
++ * its tiles' 16 KB block * 4 + 2 (512 rows) + 1 (512 columns), instead of which gpu_slots leaves its place in bgs; the
++ * BGs front to back. k, by BG: its key outside the sprite window (priority * 5 + 1 + BG, the least on top; 31: not
++ * shown), inside it << 5, blended as the first target << 10, as the second << 11. n: [0] the sprites' two targets, the
++ * backdrop's two, sprites shown outside and inside, blending outside and inside, and whether the sprite texture
++ * counts; [1] the backdrop; [2] eva | evb << 5; [3] evy | effect << 5. */
 +typedef struct GpuQuad { int16_t x0, x1, y0, y1; int16_t l[4][4]; uint16_t k[4], n[4], kind /* gpu_shader.h */, pad; } GpuQuad;
 +typedef struct GpuRect { int16_t x0, x1, y0, y1; } GpuRect; /* of cpu */
 +
 +typedef struct GpuSet {
-+    uint8_t *vram;  /* 512 KB, by BG address */
-+    uint32_t *pal;  /* 256 colours: 5 bits a byte */
-+    uint32_t *objs; /* the sprites: as pal, and in the fourth byte 1 opaque, priority << 1, translucent << 3, window << 4 */
++    uint8_t *bgs;   /* GPU_BGS_W x GPU_MAP: the maps' pixels, a colour of the palette each, 0 where they are clear */
++    uint32_t *pal;  /* 256 x 2: the colours at 5 bits a byte, and as they are shown */
++    uint32_t *objs; /* the sprites: at 5 bits a byte, and in the fourth priority * 5 (31: none), translucent << 5, window << 6 */
 +    uint32_t *cpu;  /* pixels drawn by the CPU */
++    uint8_t *curve; /* 256 x 2: the Color setting's curve, and for 5 bits */
 +    GpuQuad quad[GPU_LISTS][GPU_QUADS];
 +    GpuRect rect[GPU_LISTS][GPU_RECTS];
 +    int n[GPU_LISTS], rects[GPU_LISTS];
 +    int w, index, broken; /* broken: a list was too short */
 +    const uint32_t *want; /* now and then: the same picture as the CPU draws it, GPU_W a row, to compare; else NULL */
++    /* What bgs is made from. */
++    uint8_t *vram;            /* 512 KB, by BG address */
++    uint32_t colors[256];
++    uint32_t page[32];        /* by 16 KB of vram: how many times it has changed */
++    uint32_t (*tile)[64 * 64]; /* by slot: what each tile was drawn from, 0 not drawn */
++    uint32_t slot_key[GPU_SLOTS], slot_used[GPU_SLOTS], uses; /* key: l's map and tiles, and 1 << 31 */
++    unsigned drawn;           /* tiles drawn for this picture (log) */
 +} GpuSet;
 +
 +extern int gpu_ready;
@@ -926,128 +1051,114 @@ index 0000000..c176456
 +void video_gpu_allow(int on);
 +void video_gpu_wrong(void);          /* the comparison failed: the CPU draws from now on */
 +int gpu_compare(const GpuSet *s, const uint32_t *got, int stride, const uint8_t *curve); /* logs; 0: too different */
-+const GpuSet *video_gpu_take(void);  /* the display's: the picture to draw, NULL if its pixels are in main (video_copy_frame) */
++GpuSet *video_gpu_take(void);        /* the display's: the picture to draw, NULL if its pixels are in main (video_copy_frame) */
++void gpu_textures(GpuSet *s, const uint8_t *curve); /* before drawing it: the maps' tiles that changed, the colours */
 diff --git a/runtime/gpu_shader.h b/runtime/gpu_shader.h
 new file mode 100644
-index 0000000..0cb5e9b
+index 0000000..08671f2
 --- /dev/null
 +++ b/runtime/gpu_shader.h
-@@ -0,0 +1,117 @@
+@@ -0,0 +1,102 @@
 +/* The shaders that draw a GpuSet (gpu_set.h), in what GLSL ES and Cg have in common; each host puts its few macros for
-+ * the rest before them (types, mod, mix, texture2D, MAP_XY), and LAYERS (1-4) and BLEND (0-1): a program for each kind
-+ * of piece, so a pixel costs what its piece needs. Numbers are whole, in floats: neither the Vita's Cg nor GLSL ES 1
-+ * counts on integers. */
++ * the rest before them (types, fract, mix, texture2D), and LAYERS (1-4) and BLEND (0-1): a program for each kind of
++ * piece, so a pixel costs what its piece needs. Numbers are whole, in floats: neither the Vita's Cg nor GLSL ES 1 counts
++ * on integers. What is the same all over a piece comes in u (gpu_uniforms). */
 +#define GPU_KINDS 8 /* (LAYERS - 1) + 4 * BLEND */
++#define GPU_UNIFORMS 10
 +
-+/* Nothing is worked out here, only passed on: the Vita's compiler gave up ("fatal internal error") on a vertex shader that
-+ * unpacked its attributes. gpu_verts does it. */
-+#define GPU_VERTEX_BODY "    l0 = a_l0; l1 = a_l1; l2 = a_l2; l3 = a_l3; k = a_k; b = a_b; n = a_n; p = a_p;\n"
++#define GPU_VERTEX_BODY "    l01 = a_l01 / 512.0; l23 = a_l23 / 512.0; p = a_p / vec2(344.0, 192.0);\n"
 +
 +#define GPU_SHADER_BODY \
-+    /* A BG's pixel: its colour in the palette, -1 where it is clear. l: its place in the map, the map's 2 KB block, and */ \
-+    /* its tiles' 16 KB block * 4 + 2 (512 rows) + 1 (512 columns). A map's block is two rows of 512 entries. */ \
-+    "float bg_pixel(vec4 l) {\n" \
-+    "    l = floor(l + vec4(0.0, 0.0, 0.5, 0.5));\n" \
-+    "    float tiles = floor(l.w / 4.0), f = l.w - tiles * 4.0;\n" \
-+    "    float tall = step(1.5, f), broad = f - tall * 2.0;\n" \
-+    "    vec2 c = floor(l.xy / 8.0), d = l.xy - c * 8.0;\n" \
-+    "    c.x = mod(c.x, 32.0 + 32.0 * broad); c.y = mod(c.y, 32.0 + 32.0 * tall);\n" \
-+    "    vec2 far = step(vec2(31.5, 31.5), c);\n" \
-+    "    c -= far * 32.0;\n" \
-+    "    float low = step(15.5, c.y);\n" \
-+    "    vec2 at = vec2(c.x + (c.y - low * 16.0) * 32.0, (l.z + far.x + far.y * (1.0 + broad)) * 2.0 + low);\n" \
-+    "    vec2 e = floor(texture2D(map, (at + 0.5) / 512.0).MAP_XY * 255.0 + 0.5);\n" \
-+    "    float pal_row = floor(e.y / 16.0), hi = e.y - pal_row * 16.0;\n" \
-+    "    float vf = step(7.5, hi); hi -= vf * 8.0;\n" \
-+    "    float hf = step(3.5, hi); hi -= hf * 4.0;\n" \
-+    "    d = abs(d - vec2(hf, vf) * 7.0);\n" \
-+    "    float r = floor(e.x / 32.0), pair = floor(d.x / 2.0);\n" \
-+    "    at = vec2((e.x - r * 32.0) * 32.0 + d.y * 4.0 + pair, tiles * 16.0 + hi * 8.0 + r);\n" \
-+    "    float v = floor(texture2D(vram, (at + 0.5) / vec2(1024.0, 512.0)).r * 255.0 + 0.5), up = floor(v / 16.0);\n" \
-+    "    float i = d.x - pair * 2.0 > 0.5 ? up : v - up * 16.0;\n" \
-+    "    return i < 0.5 ? -1.0 : i + pal_row * 16.0;\n" \
-+    "}\n" \
-+    "vec3 color_at(float i) { return floor(texture2D(pal, vec2((i + 0.5) / 256.0, 0.5)).rgb * 255.0 + 0.5); }\n" \
++    /* A BG's pixel: its colour in the palette / 255, 0 where it is clear. */ \
++    "float bg_pixel(vec2 l, float slot) { return texture2D(bgs, vec2(fract(l.x) * 0.125 + slot, l.y)).r; }\n" \
++    "vec3 color_at(float i, float row) { return texture2D(pal, vec2(i * (255.0 / 256.0) + 0.5 / 256.0, row)).rgb; }\n" \
 +    "vec4 curved(vec3 c) {\n" /* 5 bits to 8, through the Color setting's curve */ \
-+    "    c = (c * 8.0 + floor(c / 4.0) + 0.5) / 256.0;\n" \
-+    "    return vec4(texture2D(curve, vec2(c.r, 0.5)).r, texture2D(curve, vec2(c.g, 0.5)).r, texture2D(curve, vec2(c.b, 0.5)).r, 1.0);\n" \
++    "    c = (c + 0.5) / 256.0;\n" \
++    "    return vec4(texture2D(curve, vec2(c.r, 0.75)).r, texture2D(curve, vec2(c.g, 0.75)).r, texture2D(curve, vec2(c.b, 0.75)).r, 1.0);\n" \
 +    "}\n" \
++    "#define CLEAR (0.5 / 255.0)\n" \
 +    /* The pieces' layers come front to back: the first pixel found is the top one, the next the one under it. */ \
-+    "vec4 compose(vec4 l0, vec4 l1, vec4 l2, vec4 l3, vec4 k, vec4 b, vec4 n, vec2 p) {\n" \
-+    "    k = floor(k + 0.5);\n    vec4 q = floor(k / 32.0);\n" \
-+    "    vec4 s = vec4(0.0, 0.0, 0.0, 0.0), key = k - q * 32.0;\n" \
-+    "    float inside = 0.0, clear = 0.0, sprite = 30.5;\n" /* the sprite's key: 30.5 none */ \
-+    "    if (b.w > 0.5) {\n" \
-+    "        s = floor(texture2D(objs, vec2(p.x / 344.0, p.y / 192.0)) * 255.0 + 0.5);\n" \
-+    "        inside = floor(s.a / 16.0);\n" \
-+    "        float a = s.a - inside * 16.0;\n" \
-+    "        clear = floor(a / 8.0); a -= clear * 8.0;\n" \
-+    "        float prio = floor(a / 2.0), shown = floor(n.x / 16.0 + 0.01);\n" \
-+    "        shown = mod(inside > 0.5 ? floor(shown / 2.0) : shown, 2.0);\n" \
-+    "        if (a - prio * 2.0 > 0.5 && shown > 0.5) sprite = prio * 5.0;\n" \
-+    "        if (inside > 0.5) key = q - floor(q / 32.0) * 32.0;\n" \
++    "vec4 compose(vec4 l01, vec4 l23, vec2 p) {\n" \
++    "    vec4 s = vec4(0.0, 0.0, 0.0, 31.0), key = u[1];\n" \
++    "    float inside = 0.0, clear = 0.0, i = 0.0;\n" \
++    "    if (u[3].w > 0.5) {\n" /* the sprites: s.a the key, 31 none */ \
++    "        s = floor(texture2D(objs, p) * 255.0 + 0.5);\n" \
++    "        inside = step(63.5, s.a); s.a -= inside * 64.0;\n" \
++    "        clear = step(31.5, s.a); s.a -= clear * 32.0;\n" \
++    "        if (mix(u[4].x, u[4].y, inside) < 0.5) s.a = 31.0;\n" \
++    "        key = mix(u[1], u[2], inside);\n" \
 +    "    }\n" \
-+    "    vec3 back = floor(b.rgb + 0.5);\n" \
-+    "    float i = -1.0;\n" \
 +    "#if BLEND\n" \
-+    "    float bits = floor(n.x + 0.5);\n" \
-+    "    vec4 ta = vec4(30.0, mod(floor(bits / 4.0), 2.0), mod(floor(bits / 8.0), 2.0), 0.0), ua = ta;\n" /* key, first and second target, translucent sprite */ \
-+    "    vec3 tc = back, uc = back;\n" \
++    "    vec4 ta = vec4(31.0, u[5].zw, 0.0), ua = ta;\n" /* key, first and second target, colour: 0 the backdrop, < 0 the sprite */ \
 +    "    float found = 0.0;\n" \
-+    "    vec4 t = floor(q / 32.0);\n" \
-+    GPU_SHADER_BLEND("l0", "x") \
-+    "#if LAYERS > 1\n" GPU_SHADER_BLEND("l1", "y") "#endif\n" \
-+    "#if LAYERS > 2\n" GPU_SHADER_BLEND("l2", "z") "#endif\n" \
-+    "#if LAYERS > 3\n" GPU_SHADER_BLEND("l3", "w") "#endif\n" \
-+    "    if (sprite < 30.0) {\n" \
-+    "        vec4 a = vec4(sprite, mod(bits, 2.0), mod(floor(bits / 2.0), 2.0), clear);\n" \
-+    "        if (a.x < ta.x) { ua = ta; uc = tc; ta = a; tc = s.rgb; }\n" \
-+    "        else if (a.x < ua.x) { ua = a; uc = s.rgb; }\n" \
++    GPU_SHADER_BLEND("l01.xy", "x") \
++    "#if LAYERS > 1\n" GPU_SHADER_BLEND("l01.zw", "y") "#endif\n" \
++    "#if LAYERS > 2\n" GPU_SHADER_BLEND("l23.xy", "z") "#endif\n" \
++    "#if LAYERS > 3\n" GPU_SHADER_BLEND("l23.zw", "w") "#endif\n" \
++    "    if (s.a < 30.5) {\n" \
++    "        vec4 a = vec4(s.a, u[5].xy, -1.0);\n" \
++    "        if (a.x < ta.x) { ua = ta; ta = a; }\n" \
++    "        else if (a.x < ua.x) ua = a;\n" \
 +    "    }\n" \
-+    "    float evb = floor((n.z + 0.5) / 32.0), eva = floor(n.z + 0.5) - evb * 32.0;\n" \
-+    "    float effect = floor((n.w + 0.5) / 32.0), evy = floor(n.w + 0.5) - effect * 32.0;\n" \
-+    "    float semi = ta.w * ua.z, on = mod(floor(bits / (inside > 0.5 ? 128.0 : 64.0)), 2.0) * ta.y * (1.0 - semi);\n" \
-+    "    if (semi > 0.5 || (on * ua.z > 0.5 && abs(effect - 1.0) < 0.5))\n" \
-+    "        tc = min(floor((tc * eva + uc * evb) / 16.0), vec3(31.0, 31.0, 31.0));\n" \
-+    "    else if (on > 0.5 && effect > 2.5) tc -= floor(tc * evy / 16.0);\n" \
-+    "    else if (on > 0.5 && effect > 1.5) tc += floor((31.0 - tc) * evy / 16.0);\n" \
++    "    vec3 tc = ta.w < -0.5 ? s.rgb : u[3].rgb, uc = ua.w < -0.5 ? s.rgb : u[3].rgb;\n" \
++    "    if (ta.w > CLEAR) tc = floor(color_at(ta.w, 0.25) * 255.0 + 0.5);\n" \
++    "    float semi = ta.w < -0.5 ? clear * ua.z : 0.0, on = mix(u[4].z, u[4].w, inside) * ta.y;\n" \
++    "    if (semi > 0.5 || on * ua.z * u[7].x > 0.5) {\n" \
++    "        if (ua.w > CLEAR) uc = floor(color_at(ua.w, 0.25) * 255.0 + 0.5);\n" \
++    "        tc = min(floor((tc * u[6].x + uc * u[6].y) / 16.0), vec3(31.0, 31.0, 31.0));\n" \
++    "    } else if (on > 0.5) tc += floor((31.0 - tc) * u[6].z / 16.0) - floor(tc * u[6].w / 16.0);\n" \
 +    "    return curved(tc);\n" \
 +    "#else\n" \
-+    "    if (key.x < sprite) i = bg_pixel(l0);\n" \
-+    "#if LAYERS > 1\n    if (i < -0.5 && key.y < sprite) i = bg_pixel(l1);\n#endif\n" \
-+    "#if LAYERS > 2\n    if (i < -0.5 && key.z < sprite) i = bg_pixel(l2);\n#endif\n" \
-+    "#if LAYERS > 3\n    if (i < -0.5 && key.w < sprite) i = bg_pixel(l3);\n#endif\n" \
-+    "    vec3 c = sprite < 30.0 ? s.rgb : back;\n" \
-+    "    if (i > -0.5) c = color_at(i);\n" \
-+    "    return curved(c);\n" \
++    "    if (key.x < s.a) i = bg_pixel(l01.xy, u[0].x);\n" \
++    "#if LAYERS > 1\n    if (i < CLEAR && key.y < s.a) i = bg_pixel(l01.zw, u[0].y);\n#endif\n" \
++    "#if LAYERS > 2\n    if (i < CLEAR && key.z < s.a) i = bg_pixel(l23.xy, u[0].z);\n#endif\n" \
++    "#if LAYERS > 3\n    if (i < CLEAR && key.w < s.a) i = bg_pixel(l23.zw, u[0].w);\n#endif\n" \
++    "    if (i > CLEAR) return vec4(color_at(i, 0.75), 1.0);\n" \
++    "    return curved(s.a < 30.5 ? s.rgb : u[3].rgb);\n" \
 +    "#endif\n" \
 +    "}\n"
 +#define GPU_SHADER_BLEND(l, c) \
 +    "    if (found < 1.5 && key." c " < 30.5) {\n" \
-+    "        i = bg_pixel(" l ");\n" \
-+    "        if (i > -0.5) {\n" \
-+    "            float two = floor(t." c " / 2.0);\n" \
-+    "            vec4 a = vec4(key." c ", t." c " - two * 2.0, two, 0.0);\n" \
-+    "            if (found < 0.5) { ta = a; tc = color_at(i); }\n" \
-+    "            else { ua = a; uc = color_at(i); }\n" \
++    "        i = bg_pixel(" l ", u[0]." c ");\n" \
++    "        if (i > CLEAR) {\n" \
++    "            ua = vec4(key." c ", u[8]." c ", u[9]." c ", i);\n" \
++    "            if (found < 0.5) { ta = ua; ua = vec4(31.0, u[5].zw, 0.0); }\n" \
 +    "            found += 1.0;\n" \
 +    "        }\n" \
 +    "    }\n"
 +
-+/* A quad's corners as the shaders take them: the place on the target (at), and in the picture (x, y); the BGs' scroll with
-+ * the corner's place added; b, the backdrop's colour and whether the sprites count. */
-+typedef struct GpuVert { float at[2]; int16_t x, y, l[4][4]; uint16_t k[4], b[4], n[4]; } GpuVert;
++/* What the shaders are told of a piece: [0] its BGs' places in bgs, [1] [2] their keys outside and inside the sprite
++ * window, [3] the backdrop and whether the sprite texture counts, [4] sprites shown and blending on, outside and
++ * inside, [5] the sprites' and the backdrop's targets, [6] eva, evb, evy where it lightens, where it darkens, [7] alpha
++ * blending, [8] [9] the BGs blended as the first and the second target. */
++static inline void gpu_uniforms(const GpuQuad *q, float u[GPU_UNIFORMS][4]) {
++    const unsigned f = q->n[0], effect = q->n[3] >> 5;
++    memset(u, 0, sizeof(float) * 4 * GPU_UNIFORMS);
++    for (int i = 0; i < 4; i++) {
++        const unsigned k = q->k[i];
++        u[0][i] = (float)q->l[i][2] / 8.0f, u[1][i] = (float)(k & 31), u[2][i] = (float)(k >> 5 & 31);
++        u[8][i] = (float)(k >> 10 & 1), u[9][i] = (float)(k >> 11 & 1);
++        u[4][i] = (float)(f >> (4 + i) & 1), u[5][i] = (float)(f >> i & 1);
++    }
++    for (int i = 0; i < 3; i++) u[3][i] = (float)(q->n[1] >> (5 * i) & 31);
++    u[3][3] = (float)(f >> 8 & 1);
++    u[6][0] = (float)(q->n[2] & 31), u[6][1] = (float)(q->n[2] >> 5);
++    u[6][effect == 3 ? 3 : 2] = effect > 1 ? (float)(q->n[3] & 31) : 0.0f, u[7][0] = effect == 1;
++}
++/* Whether two pieces are told the same (then one drawing does for both). */
++static inline int gpu_alike(const GpuQuad *a, const GpuQuad *b) {
++    for (int i = 0; i < 4; i++) if (a->l[i][2] != b->l[i][2]) return 0;
++    return a->kind == b->kind && !memcmp(a->k, b->k, sizeof a->k) && !memcmp(a->n, b->n, sizeof a->n);
++}
++
++/* A quad's corners as the shaders take them: the place on the target (at), in the picture (x, y) and in the BGs' maps. */
++typedef struct GpuVert { float at[2]; int16_t x, y, l[4][2]; } GpuVert;
 +static inline void gpu_verts(const GpuQuad *q, GpuVert v[4], float sx, float sy) { /* sx, sy: a pixel on the target, -1 to 1; sy < 0 down */
 +    for (int i = 0; i < 4; i++) {
 +        int x = i & 1 ? q->x1 : q->x0, y = i & 2 ? q->y1 : q->y0;
 +        v[i].at[0] = (float)x * sx - 1.0f, v[i].at[1] = sy < 0 ? 1.0f + (float)y * sy : (float)y * sy - 1.0f;
 +        v[i].x = (int16_t)x, v[i].y = (int16_t)y;
-+        for (int k = 0; k < 4; k++) {
-+            v[i].l[k][0] = (int16_t)(q->l[k][0] + x), v[i].l[k][1] = (int16_t)(q->l[k][1] + y);
-+            v[i].l[k][2] = q->l[k][2], v[i].l[k][3] = q->l[k][3];
-+        }
-+        memcpy(v[i].k, q->k, sizeof q->k), memcpy(v[i].n, q->n, sizeof q->n);
-+        v[i].b[0] = q->n[1] & 31, v[i].b[1] = q->n[1] >> 5 & 31, v[i].b[2] = q->n[1] >> 10 & 31, v[i].b[3] = q->n[0] >> 8;
++        for (int k = 0; k < 4; k++) v[i].l[k][0] = (int16_t)(q->l[k][0] + x), v[i].l[k][1] = (int16_t)(q->l[k][1] + y);
 +    }
 +}
 diff --git a/runtime/gx.c b/runtime/gx.c
@@ -3230,7 +3341,7 @@ index 99ef080..df3c0ba 100644
  /* Tests: the rows' scroll (layer rows), and the row whose choice list is open (-1: none). */
  float tmenu_offset(void);
 diff --git a/runtime/video.c b/runtime/video.c
-index ce36efb..58bafc5 100644
+index ce36efb..22d3dd6 100644
 --- a/runtime/video.c
 +++ b/runtime/video.c
 @@ -10,8 +10,16 @@
@@ -3500,7 +3611,7 @@ index ce36efb..58bafc5 100644
      return v;
  }
  
-@@ -1389,6 +1462,28 @@ static int panel_has_ui(const Engine *e) {
+@@ -1389,14 +1462,46 @@ static int panel_has_ui(const Engine *e) {
      return !sprite && marker_gap <= MARKER_GAP;
  }
  
@@ -3528,8 +3639,9 @@ index ce36efb..58bafc5 100644
 +
  /* skip_party: leave out the sprites that move with the camera (the scenery picture of camera smoothing).
   * shift: draw the sprites starting above row e->sel_rows that many columns left (Engine.sel_shift). */
++static _Thread_local int objs_plain; /* EGG_RENDER_CHECK: pixel by pixel, to compare */
  /* The sprites' pixels in buffer columns cx0..cx1-1 (each column's own: a range gives what the whole line does). */
-@@ -1396,7 +1491,16 @@ static void render_objs_cols(const Engine *e, int y, uint32_t dispcnt, ObjLine *
+ static void render_objs_cols(const Engine *e, int y, uint32_t dispcnt, ObjLine *ol, int skip_party, int shift, int skip_ui,
                               int cx0, int cx1, int worker) {
      int m = e->margin;
      if (m && e->held_bgs && (y < 0 || y >= SCREEN_H)) return; /* nor sprites (Engine.held_bgs): the character sank on below the cab */
@@ -3546,7 +3658,87 @@ index ce36efb..58bafc5 100644
          uint16_t a0 = oam16(e, i * 8), a1 = oam16(e, i * 8 + 2), a2 = oam16(e, i * 8 + 4);
          int winsp = ((a0 >> 10) & 3) == 2; /* an OBJ window sprite: see below */
          if (skip_party && e->follows[i] && !winsp) continue;
-@@ -3237,7 +3341,7 @@ static void fill_bg(Engine *e, int bg, int y, int row, uint32_t dispcnt, uint16_
+@@ -1453,6 +1558,59 @@ static void render_objs_cols(const Engine *e, int y, uint32_t dispcnt, ObjLine *
+             pa = (int16_t)oam16(e, g + 6); pb = (int16_t)oam16(e, g + 14);
+             pc = (int16_t)oam16(e, g + 22); pd = (int16_t)oam16(e, g + 30);
+         }
++        if (mode != 3 && !hd_on && !objs_plain) { /* nearly every sprite: a tile's row at a time where it is not turned, and nothing kept for HD art */
++            const uint32_t unit = bpp8 ? 64 : 32, base = tile * (dispcnt & 0x10 ? 32u << ((dispcnt >> 20) & 3) : 32), line = dispcnt & 0x10 ? (uint32_t)(w >> 3) * unit : 1024;
++            const uint32_t colors = bpp8 ? e->pal + 0x200 : e->pal + 0x200 + pal * 32;
++            const int ext = bpp8 && (dispcnt & (1u << 31));
++            const uint8_t alpha = mode == 1 ? 0xFE : 0xFF, party = e->follows[i];
++#define OBJ_PIXEL(sx, idx) do { \
++                const int x_ = (sx); \
++                const uint32_t i_ = (idx); \
++                if (mode == 2) { ol->win[x_] = 1; break; } \
++                const int drawn_ = ol->color[x_] & OPAQUE; \
++                if (drawn_ && prio >= ol->prio[x_] && ui != 2) break; \
++                const uint16_t c_ = (uint16_t)((ext ? ext16(*e->obj_ext, pal * 256 + i_) : pal16(colors + i_ * 2)) | OPAQUE); \
++                if (ui == 2 && !(ol->placed[x_] & OPAQUE)) ol->placed[x_] = c_; \
++                if (drawn_ && prio >= ol->prio[x_]) break; \
++                ol->color[x_] = c_, ol->prio[x_] = (uint8_t)prio, ol->alpha[x_] = alpha, ol->party[x_] = party, ol->ui[x_] = (uint8_t)ui; \
++            } while (0)
++            int lx = SDL_max(0, cx0 - ox);
++            const int lx1 = SDL_min(bw, cx1 - ox);
++            if (affine) {
++                int32_t u = pa * (lx - bw / 2) + pb * (ly - bh / 2), v = pc * (lx - bw / 2) + pd * (ly - bh / 2);
++                for (; lx < lx1; lx++, u += pa, v += pc) {
++                    const int tx = (u >> 8) + w / 2, ty = (v >> 8) + h / 2;
++                    if (tx < 0 || ty < 0 || tx >= w || ty >= h) continue;
++                    const uint32_t addr = base + (uint32_t)(ty >> 3) * line + (uint32_t)(tx >> 3) * unit;
++                    uint32_t idx;
++                    if (bpp8) idx = vr8(e->obj, e->obj_mask, addr + (uint32_t)(ty & 7) * 8 + (uint32_t)(tx & 7));
++                    else idx = vr8(e->obj, e->obj_mask, addr + (uint32_t)(ty & 7) * 4 + (uint32_t)(tx & 7) / 2) >> (tx & 1) * 4 & 0xF;
++                    if (idx) OBJ_PIXEL(ox + lx, idx);
++                }
++                continue;
++            }
++            const int ty = (a1 & 0x2000) ? h - 1 - ly : ly, flip = a1 & 0x1000;
++            const uint32_t row = base + (uint32_t)(ty >> 3) * line + (uint32_t)(ty & 7) * (bpp8 ? 8 : 4);
++            while (lx < lx1) {
++                int tx = flip ? w - 1 - lx : lx;
++                const int n = SDL_min(flip ? (tx & 7) + 1 : 8 - (tx & 7), lx1 - lx), step = flip ? -1 : 1;
++                const uint32_t addr = (row + (uint32_t)(tx >> 3) * unit) & e->obj_mask;
++                const uint8_t *t = e->obj[addr >> PAGE_SHIFT];
++                if (t) {
++                    t += addr & (PAGE - 1);
++                    if (bpp8) {
++                        for (int k = 0, c = tx & 7; k < n; k++, c += step) if (t[c]) OBJ_PIXEL(ox + lx + k, t[c]);
++                    } else {
++                        uint32_t v;
++                        memcpy(&v, t, 4);
++                        for (int k = 0, c = tx & 7; v && k < n; k++, c += step) if (v >> 4 * c & 0xF) OBJ_PIXEL(ox + lx + k, v >> 4 * c & 0xF);
++                    }
++                }
++                lx += n;
++            }
++            continue;
++#undef OBJ_PIXEL
++        }
+         for (int lx = SDL_max(0, cx0 - ox), lx1 = SDL_min(bw, cx1 - ox); lx < lx1; lx++) {
+             int sx = ox + lx;
+             int tx, ty;
+@@ -1522,7 +1680,19 @@ static void render_objs_cols(const Engine *e, int y, uint32_t dispcnt, ObjLine *
+ /* The line's sprites, in one go: in chunks, each walking all 128, they cost more than they saved (the J7: 47.6 to
+  * 40.8 fps). */
+ static void render_objs(const Engine *e, int y, uint32_t dispcnt, ObjLine *ol, int skip_party, int shift, int skip_ui) {
++    static _Thread_local ObjLine was, fast;
++    const int check = render_check;
++    if (check) was = *ol;
+     render_objs_cols(e, y, dispcnt, ol, skip_party, shift, skip_ui, 0, SCREEN_W + 2 * e->margin, strips_worker());
++    if (!check) return;
++    fast = *ol, *ol = was, objs_plain = 1;
++    render_objs_cols(e, y, dispcnt, ol, skip_party, shift, skip_ui, 0, SCREEN_W + 2 * e->margin, strips_worker());
++    objs_plain = 0;
++    static SDL_AtomicInt lines, bad;
++    if (memcmp(fast.color, ol->color, sizeof fast.color) || memcmp(fast.prio, ol->prio, sizeof fast.prio) || memcmp(fast.alpha, ol->alpha, sizeof fast.alpha) ||
++        memcmp(fast.win, ol->win, sizeof fast.win) || memcmp(fast.party, ol->party, sizeof fast.party) || memcmp(fast.ui, ol->ui, sizeof fast.ui) ||
++        memcmp(fast.placed, ol->placed, sizeof fast.placed)) SDL_AddAtomicInt(&bad, 1);
++    if (SDL_AddAtomicInt(&lines, 1) % 200000 == 199999) rt_log("sprites check: %d lines, %d differ", SDL_GetAtomicInt(&lines), SDL_GetAtomicInt(&bad));
+ }
+ 
+ /* Widescreen in the warp: its star is 16 sprites covering the DS screen exactly, so the screen's sprite columns
+@@ -3237,7 +3407,7 @@ static void fill_bg(Engine *e, int bg, int y, int row, uint32_t dispcnt, uint16_
      if (all) e->fill_now |= (uint8_t)(1u << bg);
      if (!(e->fill_bgs >> bg & 1)) return;
      if (!any) {
@@ -3555,7 +3747,7 @@ index ce36efb..58bafc5 100644
          int step = row < SCREEN_H / 2 ? 8 : -8;
          for (int k = 1; k <= FILL_TILES && !any; k++) {
              memset(near, 0, sizeof near);
-@@ -3252,8 +3356,8 @@ static void fill_bg(Engine *e, int bg, int y, int row, uint32_t dispcnt, uint16_
+@@ -3252,8 +3422,8 @@ static void fill_bg(Engine *e, int bg, int y, int row, uint32_t dispcnt, uint16_
  }
  
  /* By engine: BLDCNT, BLDALPHA of the room's lines last drawn outside the text box, its blending under the box. */
@@ -3566,7 +3758,7 @@ index ce36efb..58bafc5 100644
  
  /* Widescreen: beside the room, the Steam release's edges on the BGs that hold the room's layers (ws_steam_bg), where
   * it has them (se_at): a map entry from the BG's own tiles (animated, HD art), or its own picture in the BG palette.
-@@ -3262,7 +3366,8 @@ static int room_bld_seen[2];
+@@ -3262,7 +3432,8 @@ static int room_bld_seen[2];
   * theirs not even that. The Telepod's room (0x8) has its warp swirl drifting on BG0 under the room; its ring beside
   * the screen, never written by the game, showed through the holes of the Steam release's trees, single pixels
   * moving every 16 rows. A layer repeating in front of them (a fog drifting over a room) goes on. */
@@ -3576,7 +3768,15 @@ index ce36efb..58bafc5 100644
  
  /* Each run of the edges' columns mirrors the room's adjacent columns (ping-ponging if the run is wider than the room),
   * so dappled blended layers like tree shadows keep their texture instead of smearing 1-px gaps into horizontal seams;
-@@ -3655,7 +3760,9 @@ typedef struct MixCtx {
+@@ -3572,6 +3743,7 @@ static void objline_clear(ObjLine *ol, int width) {
+     size_t w = (size_t)width;
+     memset(ol->color, 0, w * sizeof *ol->color), memset(ol->prio, 0, w), memset(ol->alpha, 0, w), memset(ol->win, 0, w);
+     memset(ol->party, 0, w), memset(ol->ui, 0, w), memset(ol->placed, 0, w * sizeof *ol->placed);
++    if (!hd_on) return; /* the rest is for HD art */
+     memset(ol->under, 0, w * sizeof *ol->under), memset(ol->under_prio, 0, w);
+     memset(ol->hd.src, 0, w * sizeof *ol->hd.src), memset(ol->hd.pal, 0, w);
+ }
+@@ -3655,7 +3827,9 @@ typedef struct MixCtx {
      MixAcc *acc; /* by chunk */
  } MixCtx;
  
@@ -3587,7 +3787,7 @@ index ce36efb..58bafc5 100644
      (void)worker;
      const MixCtx *c = ctx;
      MixAcc *acc = &c->acc[chunk];
-@@ -3943,8 +4050,12 @@ static void mix_strip(void *ctx, int worker, int chunk, int x0, int x1) {
+@@ -3943,8 +4117,12 @@ static void mix_strip(void *ctx, int worker, int chunk, int x0, int x1) {
      }
  }
  
@@ -3600,7 +3800,7 @@ index ce36efb..58bafc5 100644
      int m = e->margin, width = SCREEN_W + 2 * m;
      int on_screen = y >= 0 && y < SCREEN_H, ly = row_line(e, y); /* the line it is drawn as (its registers) */
      int by = e->band_rows && !e->ring && !e->rays ? ly : y; /* and whose BG rows, for the BGs not the room's (own_bgs: the effect's map) */
-@@ -3985,7 +4096,7 @@ static void render_engine_line(Engine *e, int y, uint32_t *out) {
+@@ -3985,7 +4163,7 @@ static void render_engine_line(Engine *e, int y, uint32_t *out) {
          goto advance;
      }
      if (disp_mode == 2) { /* VRAM display: LCDC bank as a 15-bit bitmap */
@@ -3609,7 +3809,7 @@ index ce36efb..58bafc5 100644
          for (int x = 0; x < width; x++) {
              int sx = x - m;
              out[x] = sx < 0 || sx >= SCREEN_W ? 0xFF000000u : to_rgba(vr16(bank, 0x1FFFF, ((uint32_t)ly * 256 + sx) * 2));
-@@ -3999,14 +4110,15 @@ static void render_engine_line(Engine *e, int y, uint32_t *out) {
+@@ -3999,14 +4177,15 @@ static void render_engine_line(Engine *e, int y, uint32_t *out) {
  
      {
          /* By engine: the two draw their lines at once (video_render_line). */
@@ -3633,7 +3833,7 @@ index ce36efb..58bafc5 100644
              memset(bgline[bg], 0, (size_t)width * sizeof *bgline[bg]);
              if (hd_on) memset(bghd[bg].src, 0, (size_t)width * sizeof *bghd[bg].src), memset(bghd[bg].pal, 0, (size_t)width);
          }
-@@ -4015,10 +4127,10 @@ static void render_engine_line(Engine *e, int y, uint32_t *out) {
+@@ -4015,10 +4194,10 @@ static void render_engine_line(Engine *e, int y, uint32_t *out) {
          int enabled[4] = {0};
          /* The 3D layer (engine A BG0 in 3D mode): its line in the buffer's columns, scrolled by BG0HOFS, and each
           * pixel's alpha; for the age selector's shifted picture (sel_shift), also drawn with its ring. */
@@ -3648,7 +3848,7 @@ index ce36efb..58bafc5 100644
          int is3d = e->id == 0 && (dispcnt & 0x108) == 0x108 && mode != 6;
          if (is3d) {
              const uint32_t *g = gx_line(ly);
-@@ -4064,27 +4176,34 @@ static void render_engine_line(Engine *e, int y, uint32_t *out) {
+@@ -4064,27 +4243,34 @@ static void render_engine_line(Engine *e, int y, uint32_t *out) {
              if (bend >= 0 && (own_bgs >> bg & 1) && p)
                  row[bg] = bend ? y - (gy - beyond_last + p - 1) / p * p : y + (beyond_first - gy + p - 1) / p * p;
              if (mode == 6 && e->id == 0) {
@@ -3689,7 +3889,7 @@ index ce36efb..58bafc5 100644
          int box = 0;
          if (on_screen && y < e->box_top && ((enabled[0] && box_bg(e, 0)) || (enabled[1] && box_bg(e, 1)))) e->box_top = y;
          if (on_screen && e->margin && !e->sel_shift && y == top_box_now && ((enabled[0] && box_bg(e, 0)) || (enabled[1] && box_bg(e, 1)))) top_box_now = y + 1;
-@@ -4103,7 +4222,8 @@ static void render_engine_line(Engine *e, int y, uint32_t *out) {
+@@ -4103,7 +4289,8 @@ static void render_engine_line(Engine *e, int y, uint32_t *out) {
          /* A box's BG kept as the frame started is a one-tile overlay there (frame_solid: the blue of the pendant's glow
           * over the Zeal palace's Mammon Machine room, BG0) as on the room's lines: not hidden beside the room. */
          int margin_bgs = (margin_bg(e, 0) ? 1 : 0) | (margin_bg(e, 1) ? 2 : 0);
@@ -3699,7 +3899,7 @@ index ce36efb..58bafc5 100644
          if (enabled[1]) grate_line(e, y, bgline[1], hd_on ? &bghd[1] : NULL);
          for (int bg = 0; bg < 2; bg++) { /* the margins: the layer's own line there, the frame's layer with the room's edges on it */
              if (!(box >> bg & 1)) continue;
-@@ -4227,7 +4347,7 @@ static void render_engine_line(Engine *e, int y, uint32_t *out) {
+@@ -4227,7 +4414,7 @@ static void render_engine_line(Engine *e, int y, uint32_t *out) {
               * WIN0 from the monitors down to her blended over the room, was cut at the box's last line. */
              if (win_ext_on) w0h = (uint16_t)win_lines[wy], w1h = (uint16_t)(win_lines[wy] >> 16);
              if (ws_sun_shrine()) for (int k = 0; k < 2; k++) bld[k][0] = e->frame_bld[0], bld[k][1] = e->frame_bld[1];
@@ -3708,7 +3908,7 @@ index ce36efb..58bafc5 100644
              in_w0y = win0 && in_win_v(wy, w0v), in_w1y = win1 && in_win_v(wy, w1v);
              ext = m && win_ext_on && win_lines[wy] == ((uint32_t)w1h << 16 | w0h);
              ext0 = ext ? win_ext[wy][0] : NULL, ext1 = ext ? win_ext[wy][1] : NULL;
-@@ -4241,7 +4361,7 @@ static void render_engine_line(Engine *e, int y, uint32_t *out) {
+@@ -4241,7 +4428,7 @@ static void render_engine_line(Engine *e, int y, uint32_t *out) {
              ext = m && win_ext_on && win_lines[wy] == ((uint32_t)w1h << 16 | w0h);
              ext0 = ext ? win_ext[wy][0] : NULL, ext1 = ext ? win_ext[wy][1] : NULL;
          }
@@ -3717,7 +3917,7 @@ index ce36efb..58bafc5 100644
          int ui_own = pass == 2 && on_screen; /* the UI layer: its own line's windows (see ctl below) */
          /* In Lavos's battle (ws_lavos_lasers), not a line set back under the battle menu (win_under_menu): the game
           * blanked it there, and the panel's layer is drawn with the windows the game set. Given back, his lasers cut
-@@ -4286,7 +4406,8 @@ static void render_engine_line(Engine *e, int y, uint32_t *out) {
+@@ -4286,7 +4473,8 @@ static void render_engine_line(Engine *e, int y, uint32_t *out) {
              if (hd) for (int x = mx0; x < mx1; x++) if (x < p0 || x >= p1) hd[x] = (VideoHd){0};
              mx0 = p0, mx1 = p1;
          }
@@ -3727,7 +3927,7 @@ index ce36efb..58bafc5 100644
          for (int k = 0; k < STRIPS_CHUNKS_MAX; k++) { /* in column order, as one thread adds them up */
              e->shown_now |= acc[k].shown;
              if (acc[k].marker_seen) marker_seen = 1; /* written only so: the other engine may be drawing (video_render_line) */
-@@ -4357,6 +4478,7 @@ advance:
+@@ -4357,6 +4545,7 @@ advance:
              bottom_top.rgba[y][x] = p;
          }
      }
@@ -3735,7 +3935,7 @@ index ce36efb..58bafc5 100644
  }
  
  /* Reference for EGG_RENDER_CHECK (removed once the speed-up is done). */
-@@ -4402,7 +4524,7 @@ static void render_engine_line_ref(Engine *e, int y, uint32_t *out) {
+@@ -4402,7 +4591,7 @@ static void render_engine_line_ref(Engine *e, int y, uint32_t *out) {
          goto advance;
      }
      if (disp_mode == 2) { /* VRAM display: LCDC bank as a 15-bit bitmap */
@@ -3744,7 +3944,7 @@ index ce36efb..58bafc5 100644
          for (int x = 0; x < width; x++) {
              int sx = x - m;
              out[x] = sx < 0 || sx >= SCREEN_W ? 0xFF000000u : to_rgba(vr16(bank, 0x1FFFF, ((uint32_t)ly * 256 + sx) * 2));
-@@ -4415,9 +4537,9 @@ static void render_engine_line_ref(Engine *e, int y, uint32_t *out) {
+@@ -4415,9 +4604,9 @@ static void render_engine_line_ref(Engine *e, int y, uint32_t *out) {
      }
  
      {
@@ -3757,7 +3957,7 @@ index ce36efb..58bafc5 100644
          uint16_t (*bgline)[VIDEO_LINE_MAX] = bgline_by[e->id];
          HdLine *bghd = bghd_by[e->id];
          ObjLine *ol = &ol_by[e->id][0], *ol_all = &ol_by[e->id][1], *ol_ui = &ol_by[e->id][2];
-@@ -4428,8 +4550,8 @@ static void render_engine_line_ref(Engine *e, int y, uint32_t *out) {
+@@ -4428,8 +4617,8 @@ static void render_engine_line_ref(Engine *e, int y, uint32_t *out) {
          int enabled[4] = {0};
          /* The 3D layer (engine A BG0 in 3D mode): its line in the buffer's columns, scrolled by BG0HOFS, and each
           * pixel's alpha; for the age selector's shifted picture (sel_shift), also drawn with its ring. */
@@ -3768,7 +3968,7 @@ index ce36efb..58bafc5 100644
          uint16_t (*line3d)[VIDEO_LINE_MAX] = line3d_by[e->id];
          uint8_t (*alpha3d)[VIDEO_LINE_MAX] = alpha3d_by[e->id];
          int is3d = e->id == 0 && (dispcnt & 0x108) == 0x108 && mode != 6;
-@@ -4487,7 +4609,7 @@ static void render_engine_line_ref(Engine *e, int y, uint32_t *out) {
+@@ -4487,7 +4676,7 @@ static void render_engine_line_ref(Engine *e, int y, uint32_t *out) {
          /* Camera smoothing: the text box stays still while the field slides. On its lines (BG0/BG1 switched to
           * one-screen maps, margin_bg) the box's pixels go to the party layer, and the slid picture shows the room
           * under the box (the layers as the frame started, as in the margins). */
@@ -3777,7 +3977,7 @@ index ce36efb..58bafc5 100644
          uint16_t (*under)[VIDEO_LINE_MAX] = under_by[e->id];
          int box = 0;
          if (on_screen && y < e->box_top && ((enabled[0] && box_bg(e, 0)) || (enabled[1] && box_bg(e, 1)))) e->box_top = y;
-@@ -5010,8 +5132,8 @@ static void snap_save(RenderSnap *s, const Engine *e, int y) {
+@@ -5010,8 +5199,8 @@ static void snap_save(RenderSnap *s, const Engine *e, int y) {
      }
      if (s->has_top) s->top_box_now = top_box_now;
      if (!s->own || e->track_top) s->marker_seen = marker_seen, s->marker_map = marker_map;
@@ -3788,7 +3988,7 @@ index ce36efb..58bafc5 100644
      s->whole_party = s->has_party && !e->party && e->sliding && !e->rows; /* the condition under which the line may start it */
      if (s->whole_party) memcpy(s->party_all, party_frame, sizeof party_frame), memcpy(s->hd_party_all, hd_party, sizeof hd_party);
      s->markers = e->track_top && y == SS_MAP_Y;
-@@ -5075,7 +5197,7 @@ static int snap_diff(const RenderSnap *ref, const Engine *e, int y, char *what,
+@@ -5075,7 +5264,7 @@ static int snap_diff(const RenderSnap *ref, const Engine *e, int y, char *what,
      snap_save(&now, e, y);
      int w = SCREEN_W + 2 * e->margin, on = y >= 0 && y < SCREEN_H;
  #define DIFF_ROW(name, arr, fmt)                                                                                  \
@@ -3797,7 +3997,7 @@ index ce36efb..58bafc5 100644
          if (now.arr[x] != ref->arr[x]) {                                                                          \
              SDL_snprintf(what, n, name " col %d: ref " fmt " new " fmt, x, ref->arr[x], now.arr[x]);             \
              return 1;                                                                                             \
-@@ -5083,7 +5205,7 @@ static int snap_diff(const RenderSnap *ref, const Engine *e, int y, char *what,
+@@ -5083,7 +5272,7 @@ static int snap_diff(const RenderSnap *ref, const Engine *e, int y, char *what,
      DIFF_ROW("frame", frame, "%08x")
      if (ref->has_party) DIFF_ROW("party", party, "%08x")
      if (ref->has_still) DIFF_ROW("still", still, "%08x")
@@ -3806,7 +4006,7 @@ index ce36efb..58bafc5 100644
          const char *b = hd_differs(&now.hd_frame[x], &ref->hd_frame[x])                ? "hd_frame"
                          : ref->has_party && hd_differs(&now.hd_party[x], &ref->hd_party[x]) ? "hd_party"
                          : ref->has_still && hd_differs(&now.hd_still[x], &ref->hd_still[x]) ? "hd_still"
-@@ -5104,16 +5226,19 @@ static int snap_diff(const RenderSnap *ref, const Engine *e, int y, char *what,
+@@ -5104,16 +5293,19 @@ static int snap_diff(const RenderSnap *ref, const Engine *e, int y, char *what,
              SDL_snprintf(what, n, "marker_now row");
              return 1;
          }
@@ -3830,7 +4030,7 @@ index ce36efb..58bafc5 100644
      if (memcmp(&now.eng, &ref->eng, sizeof now.eng)) {
          const uint8_t *a = (const uint8_t *)&ref->eng, *b = (const uint8_t *)&now.eng;
          size_t k = 0;
-@@ -5246,14 +5371,506 @@ static int frame_skipped(void) {
+@@ -5246,14 +5438,512 @@ static int frame_skipped(void) {
  }
  
  static void side_line(void *ctx) {
@@ -3905,6 +4105,8 @@ index ce36efb..58bafc5 100644
 +static int bands_last;        /* the last frame drawn was drawn beside the game */
 +static uint64_t sync_start_ns, sync_end_ns, help_ns; /* the game's own thread: a frame's copy, its end, its help (log) */
 +static unsigned frames_drawn_ever;
++static uint64_t bands_ns_second; /* the last second's pictures: their time, how many */
++static unsigned bands_n_second;
 +static uint64_t bands_cost;   /* how long the last one took the threads */
 +
 +void video_vram_changed(void) { memset(video_vram_dirty, 1, sizeof video_vram_dirty); }
@@ -3929,7 +4131,7 @@ index ce36efb..58bafc5 100644
 +        if (slow < 0) slow = SDL_getenv("EGG_BAND_MS") ? SDL_atoi(SDL_getenv("EGG_BAND_MS")) : 0;
 +        if (slow) SDL_Delay((Uint32)slow);
 +#endif
-+        if (SDL_AddAtomicInt(&bands_left, -1) == 1) bands_cost = SDL_GetTicksNS() - bands_from, bands_ns += bands_cost;
++        if (SDL_AddAtomicInt(&bands_left, -1) == 1) bands_cost = SDL_GetTicksNS() - bands_from, bands_ns += bands_cost, bands_ns_second += bands_cost, bands_n_second++;
 +    }
 +}
 +
@@ -4190,7 +4392,9 @@ index ce36efb..58bafc5 100644
 +
 +/* Once a second: the rhythm the host can hold. late: frames whose picture could not be begun. */
 +static void rhythm_set(int late) {
-+    static uint64_t wait_was, sync_was, next_try;
++    static uint64_t wait_was, sync_was, next_try, down;
++    double cost = bands_n_second ? (double)bands_ns_second / 1e6 / bands_n_second : (double)bands_cost / 1e6; /* a picture's to the threads */
++    bands_ns_second = 0, bands_n_second = 0;
 +    static unsigned frames_was;
 +    static int patience = 4;
 +    uint64_t wait = sched_wait_ns(), sync = sync_start_ns + sync_end_ns, now = SDL_GetTicksNS();
@@ -4200,7 +4404,9 @@ index ce36efb..58bafc5 100644
 +        rhythm = 2;
 +        patience = now < next_try ? SDL_min(patience * 2, 64) : 4; /* tried in vain */
 +        next_try = now + (uint64_t)patience * SDL_NS_PER_SECOND;
-+    } else if (rhythm == 2 && now >= next_try && w > k / 2 + 1 && bands_cost < 13 * SDL_NS_PER_MS) {
++        down = now;
++    } else if (rhythm == 2 && w > k / 2 + 1 && cost < 13 && (now >= next_try || (cost < 9 && w > k / 2 + 2 && now >= down + 2 * SDL_NS_PER_SECOND))) {
++        /* Well within what it can hold (another scene than the one that was too much), it does not wait its turn. */
 +        rhythm = 1;
 +        next_try = now + 5 * SDL_NS_PER_SECOND;
 +    }
@@ -4219,7 +4425,7 @@ index ce36efb..58bafc5 100644
 +#ifdef __vita__
 +#define gpu_check_draw(set, out, stride) ((void)0)
 +#else
-+void gpu_check_draw(const GpuSet *set, uint32_t *out, int stride); /* gpu_check.c: the GPU's picture, read back */
++void gpu_check_draw(GpuSet *set, uint32_t *out, int stride); /* gpu_check.c: the GPU's picture, read back */
 +#endif
 +static void bands_check(void) {
 +    static uint32_t want[2][VIDEO_LINE_MAX * SCREEN_H];
@@ -4236,7 +4442,7 @@ index ce36efb..58bafc5 100644
 +    if (gpu_now) bands[1].e.lane = 3, gpu_add_rect(&bands[1].e, 0, 0, gpu_set->w);
 +    for (int k = n_bands - 1; k >= bottom_same; k--) band_draw(&bands[k]); /* in another order than one thread's */
 +    if (gpu_now) {
-+        gpu_check_draw(gpu_set, frame[0], VIDEO_LINE_MAX), gpu_now = 0, gpu_checked++;
++        gpu_slots(gpu_set), gpu_check_draw(gpu_set, frame[0], VIDEO_LINE_MAX), gpu_now = 0, gpu_checked++;
 +        for (int k = 0; k < GPU_LISTS; k++) gpu_quads += (unsigned)gpu_set->n[k];
 +    }
 +    bands_merge();
@@ -4338,7 +4544,7 @@ index ce36efb..58bafc5 100644
      if (line == 0) hd_on = gfxmod_hd_scale() > 0;
      if (line && engines_apart && own_rows(&engines[0], line) && own_rows(&engines[1], line) && strips_side(side_line, &line)) {
          draw_engine_rows(&engines[0], line);
-@@ -5330,9 +5947,41 @@ static void ui_to_edges(int w, int rows, int shown) {
+@@ -5330,9 +6020,42 @@ static void ui_to_edges(int w, int rows, int shown) {
  }
  
  void video_end_frame(void) {
@@ -4351,7 +4557,7 @@ index ce36efb..58bafc5 100644
 +}
 +
 +/* The picture the display is to draw (after video_copy_frame): NULL if its pixels are in main. */
-+const GpuSet *video_gpu_take(void) { return gpu_taken >= 0 ? &gpu_sets[gpu_taken] : NULL; }
++GpuSet *video_gpu_take(void) { return gpu_taken >= 0 ? &gpu_sets[gpu_taken] : NULL; }
 +/* The display can draw one: not with a filter that works on the picture's pixels. */
 +void video_gpu_allow(int on) { SDL_SetAtomicInt(&gpu_allowed, on); }
 +
@@ -4363,6 +4569,7 @@ index ce36efb..58bafc5 100644
 +    if (drawn_by_gpu) {
 +        frames_gpu++;
 +        for (int k = 0; k < GPU_LISTS; k++) gpu_quads += (unsigned)gpu_set->n[k];
++        gpu_slots(gpu_set);
 +        if (gpu_set->broken || !ss_wide_alone() || ss_pauses()) { /* not to be shown so: the next one, by the CPU (gpu_wanted goes by what it leaves) */
 +            gpu_rest = gpu_set->broken ? 120 : 2, gpu_set->broken = 0;
 +            bottom_known = 0; /* this one's bottom screen is not shown either */
@@ -4381,7 +4588,7 @@ index ce36efb..58bafc5 100644
          log_frames = 0;
          if (render_check) {
              uint64_t ref_t = check_ref_by[0] + check_ref_by[1], new_t = check_new_by[0] + check_new_by[1];
-@@ -5341,12 +5990,22 @@ void video_end_frame(void) {
+@@ -5341,12 +6064,22 @@ void video_end_frame(void) {
              check_lines_by[0] = check_lines_by[1] = check_bad_by[0] = check_bad_by[1] = 0;
              check_ref_by[0] = check_ref_by[1] = check_new_by[0] = check_new_by[1] = 0;
          }
@@ -4407,7 +4614,7 @@ index ce36efb..58bafc5 100644
              SDL_memset(prof_by, 0, sizeof prof_by);
          }
      }
-@@ -5357,21 +6016,27 @@ void video_end_frame(void) {
+@@ -5357,21 +6090,27 @@ void video_end_frame(void) {
      const Engine *et = &engines[a_top ? 0 : 1];
      int m = et->margin, mb = eb->margin, w = SCREEN_W + 2 * m;
      int rows = et->rows, h = SCREEN_H + 2 * rows; /* the top screen's picture, with the zoom out's rows */
@@ -4439,7 +4646,7 @@ index ce36efb..58bafc5 100644
      present_main_h = main_from == SS_FROM_WIDE ? h : SCREEN_H;
      present_party_on = et->party && present_main_w == w; /* the field: main is the wide picture */
      for (int y = 0; present_party_on && y < h; y++) {
-@@ -5431,7 +6096,7 @@ void video_end_frame(void) {
+@@ -5431,7 +6170,7 @@ void video_end_frame(void) {
                  if (u) present_hd_main[i].below = (uint16_t)((u >> 3 & 31) | (u >> 11 & 31) << 5 | (u >> 19 & 31) << 10);
              }
          }
@@ -4448,7 +4655,7 @@ index ce36efb..58bafc5 100644
          hd_stamp++;
      }
      present_bottom_top_on = eb->track_top;
-@@ -5453,10 +6118,14 @@ void video_end_frame(void) {
+@@ -5453,10 +6192,14 @@ void video_end_frame(void) {
  int video_copy_frame(uint32_t *top, uint32_t *bottom, uint32_t *main, int *main_h, uint32_t *party, int *party_on, uint32_t *still,
                       int *still_on, VideoStill *still_at, uint32_t *ui, int *ui_on, VideoHdFrame *hd) {
      SDL_LockMutex(present_lock);
@@ -4466,7 +4673,7 @@ index ce36efb..58bafc5 100644
      *ui_on = present_ui_on;
      if (present_ui_on) memcpy(ui, present_ui, (size_t)w * present_ui_h * 4);
      if (present_bottom_top_on) shown_bottom_top = present_bottom_top;
-@@ -5497,6 +6166,9 @@ uint64_t video_frame_serial(int *camera_dx, int *camera_dy, int *cut, uint64_t *
+@@ -5497,6 +6240,9 @@ uint64_t video_frame_serial(int *camera_dx, int *camera_dy, int *cut, uint64_t *
  }
  
  void video_state(RtStateIO *s) {

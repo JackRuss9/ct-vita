@@ -27,7 +27,7 @@ struct SDL_Renderer;
 struct GpuSet;
 void vita_gpu_shaders(void); /* compiles what is missing; may start the program again */
 int vita_gpu_start(struct SDL_Renderer *ren); /* 0: the CPU goes on drawing */
-void vita_gpu_draw(struct SDL_Renderer *ren, const struct GpuSet *s, int w, int h, const uint8_t *curve);
+void vita_gpu_draw(struct SDL_Renderer *ren, struct GpuSet *s, int w, int h, const uint8_t *curve);
 
 void vita_log_open(const char *path);
 void vita_log(const char *line);

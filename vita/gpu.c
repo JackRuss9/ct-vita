@@ -24,23 +24,20 @@ void VITA_GXM_ForeignPatcher(SDL_Renderer *renderer, SceGxmShaderPatcher **patch
 
 enum { MAX_QUADS = 1500, V_BYTES = MAX_QUADS * 4 * (int)sizeof(GpuVert) };
 
-#define CG_HEAD "#define vec2 float2\n#define vec3 float3\n#define vec4 float4\n#define mix lerp\n#define texture2D tex2D\n#define MAP_XY rg\n" \
-                "float mod(float a, float b) { return a - floor(a / b) * b; }\n"
-#define CG_PASSED(io) \
-    io "float4 l0 : TEXCOORD0, " io "float4 l1 : TEXCOORD1, " io "float4 l2 : TEXCOORD2, " io "float4 l3 : TEXCOORD3, " io "float4 k : TEXCOORD4,\n" \
-    io "float4 b : TEXCOORD5, " io "float4 n : TEXCOORD6, " io "float2 p : TEXCOORD7"
+#define CG_HEAD "#define vec2 float2\n#define vec3 float3\n#define vec4 float4\n#define mix lerp\n#define fract frac\n#define texture2D tex2D\n"
+#define CG_PASSED(io) io "float4 l01 : TEXCOORD0, " io "float4 l23 : TEXCOORD1, " io "float2 p : TEXCOORD2"
 static const char *vertex_cg =
-    "void main(float2 a_at, float2 a_p, float4 a_l0, float4 a_l1, float4 a_l2, float4 a_l3, float4 a_k, float4 a_b, float4 a_n,\n"
-    "  out float4 gl_Position : POSITION, " CG_PASSED("out ") ") {\n" GPU_VERTEX_BODY "    gl_Position = float4(a_at, 0.5, 1.0);\n}\n";
+    CG_HEAD "void main(float2 a_at, float2 a_p, float4 a_l01, float4 a_l23, out float4 gl_Position : POSITION, " CG_PASSED("out ") ") {\n"
+    GPU_VERTEX_BODY "    gl_Position = float4(a_at, 0.5, 1.0);\n}\n";
 static const char *compose_cg = /* after LAYERS and BLEND */
-    CG_HEAD "uniform sampler2D map : TEXUNIT0;\nuniform sampler2D vram : TEXUNIT1;\nuniform sampler2D pal : TEXUNIT2;\n"
-    "uniform sampler2D objs : TEXUNIT3;\nuniform sampler2D curve : TEXUNIT4;\n" GPU_SHADER_BODY
-    "float4 main(" CG_PASSED("") ") : COLOR { return compose(l0, l1, l2, l3, k, b, n, p); }\n";
+    CG_HEAD "uniform sampler2D bgs : TEXUNIT0;\nuniform sampler2D pal : TEXUNIT1;\nuniform sampler2D objs : TEXUNIT2;\nuniform sampler2D curve : TEXUNIT3;\n"
+    "uniform float4 u[10];\n" GPU_SHADER_BODY
+    "float4 main(" CG_PASSED("") ") : COLOR { return compose(l01, l23, p); }\n";
 static const char *pixels_cg = /* the CPU's pieces: 8 bits a channel, through the same curve */
     "uniform sampler2D cpu : TEXUNIT0;\nuniform sampler2D curve : TEXUNIT1;\n"
-    "float at(float c) { return tex2D(curve, float2((floor(c * 255.0 + 0.5) + 0.5) / 256.0, 0.5)).r; }\n"
-    "float4 main(float2 p : TEXCOORD7) : COLOR {\n"
-    "  float3 c = tex2D(cpu, float2(p.x / 344.0, p.y / 192.0)).rgb;\n  return float4(at(c.r), at(c.g), at(c.b), 1.0);\n}\n";
+    "float at(float c) { return tex2D(curve, float2(c * (255.0 / 256.0) + 0.5 / 256.0, 0.25)).r; }\n"
+    "float4 main(float2 p : TEXCOORD2) : COLOR {\n"
+    "  float3 c = tex2D(cpu, p).rgb;\n  return float4(at(c.r), at(c.g), at(c.b), 1.0);\n}\n";
 
 enum { PROGRAMS = 2 + GPU_KINDS }; /* the corners, the CPU's pixels, and a kind each */
 static SceGxmProgram *programs[PROGRAMS];
@@ -185,9 +182,8 @@ static SceGxmVertexProgram *vertex_program;
 static SceGxmFragmentProgram *compose_programs[GPU_KINDS], *pixels_program;
 static GpuVert *verts[GPU_SETS];
 static uint16_t *indices;
-static uint8_t *curves; /* one row of 256 for each set */
-static SceGxmTexture map_tex[GPU_SETS], vram_tex[GPU_SETS], pal_tex[GPU_SETS], objs_tex[GPU_SETS], cpu_tex[GPU_SETS], curve_tex[GPU_SETS];
-unsigned gpu_drawn, gpu_drawn_quads; /* log */
+static const SceGxmProgramParameter *uniforms[GPU_KINDS];
+static SceGxmTexture bgs_tex[GPU_SETS], pal_tex[GPU_SETS], objs_tex[GPU_SETS], cpu_tex[GPU_SETS], curve_tex[GPU_SETS];
 
 static int texture(SceGxmTexture *t, const void *data, SceGxmTextureFormat format, unsigned w, unsigned h, SceGxmTextureAddrMode out) {
     int e = sceGxmTextureInitLinear(t, data, format, w, h, 0);
@@ -210,27 +206,25 @@ int vita_gpu_start(SDL_Renderer *ren) {
     if (e < 0) return rt_log("gpu: programs not registered (%08x)", (unsigned)e), 0;
     static const struct { const char *name; int offset, n; SceGxmAttributeFormat format; } in[] = {
         {"a_at", offsetof(GpuVert, at), 2, SCE_GXM_ATTRIBUTE_FORMAT_F32}, {"a_p", offsetof(GpuVert, x), 2, SCE_GXM_ATTRIBUTE_FORMAT_S16},
-        {"a_l0", offsetof(GpuVert, l[0]), 4, SCE_GXM_ATTRIBUTE_FORMAT_S16}, {"a_l1", offsetof(GpuVert, l[1]), 4, SCE_GXM_ATTRIBUTE_FORMAT_S16},
-        {"a_l2", offsetof(GpuVert, l[2]), 4, SCE_GXM_ATTRIBUTE_FORMAT_S16}, {"a_l3", offsetof(GpuVert, l[3]), 4, SCE_GXM_ATTRIBUTE_FORMAT_S16},
-        {"a_k", offsetof(GpuVert, k), 4, SCE_GXM_ATTRIBUTE_FORMAT_U16}, {"a_b", offsetof(GpuVert, b), 4, SCE_GXM_ATTRIBUTE_FORMAT_U16},
-        {"a_n", offsetof(GpuVert, n), 4, SCE_GXM_ATTRIBUTE_FORMAT_U16},
+        {"a_l01", offsetof(GpuVert, l[0]), 4, SCE_GXM_ATTRIBUTE_FORMAT_S16}, {"a_l23", offsetof(GpuVert, l[2]), 4, SCE_GXM_ATTRIBUTE_FORMAT_S16},
     };
-    SceGxmVertexAttribute at[9];
-    for (int i = 0; i < 9; i++) {
+    SceGxmVertexAttribute at[4];
+    for (int i = 0; i < 4; i++) {
         const SceGxmProgramParameter *p = sceGxmProgramFindParameterByName(programs[0], in[i].name);
         if (!p) return rt_log("gpu: the vertex shader has no %s", in[i].name), 0;
         at[i] = (SceGxmVertexAttribute){.streamIndex = 0, .offset = (uint16_t)in[i].offset, .format = in[i].format, .componentCount = (uint8_t)in[i].n,
                                         .regIndex = (uint16_t)sceGxmProgramParameterGetResourceIndex(p)};
     }
     SceGxmVertexStream stream = {.stride = sizeof(GpuVert), .indexSource = SCE_GXM_INDEX_SOURCE_INDEX_16BIT};
-    e = sceGxmShaderPatcherCreateVertexProgram(patcher, id[0], at, 9, &stream, 1, &vertex_program);
+    e = sceGxmShaderPatcherCreateVertexProgram(patcher, id[0], at, 4, &stream, 1, &vertex_program);
     if (e < 0) return rt_log("gpu: vertex program (%08x)", (unsigned)e), 0;
     for (int i = 1; i < PROGRAMS && e >= 0; i++)
         e = sceGxmShaderPatcherCreateFragmentProgram(patcher, id[i], SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4, SCE_GXM_MULTISAMPLE_NONE, NULL, programs[0],
                                                      i == 1 ? &pixels_program : &compose_programs[i - 2]);
     if (e < 0) return rt_log("gpu: fragment program (%08x)", (unsigned)e), 0;
-    indices = gpu_memory(MAX_QUADS * 6 * 2), curves = gpu_memory(GPU_SETS * 256);
-    if (!indices || !curves) return 0;
+    for (int i = 0; i < GPU_KINDS; i++) if (!(uniforms[i] = sceGxmProgramFindParameterByName(programs[i + 2], "u"))) return rt_log("gpu: shader %d has no u", i + 2), 0;
+    indices = gpu_memory(MAX_QUADS * 6 * 2);
+    if (!indices) return 0;
     for (int i = 0; i < MAX_QUADS; i++) {
         const uint16_t c[6] = {0, 1, 2, 2, 1, 3};
         for (int k = 0; k < 6; k++) indices[i * 6 + k] = (uint16_t)(i * 4 + c[k]);
@@ -263,26 +257,26 @@ static void check(SDL_Renderer *ren, const GpuSet *s, const uint8_t *curve) {
 }
 
 /* Into the target texture set in ren, w x h pixels. curve: 256 bytes, the Color setting's. */
-void vita_gpu_draw(SDL_Renderer *ren, const GpuSet *s, int w, int h, const uint8_t *curve) {
+void vita_gpu_draw(SDL_Renderer *ren, GpuSet *s, int w, int h, const uint8_t *curve) {
     int i = s->index;
     if (!sets_known[i]) {
         sets_known[i] = 1;
         const SceGxmTextureAddrMode clamp = SCE_GXM_TEXTURE_ADDR_CLAMP, round = SCE_GXM_TEXTURE_ADDR_REPEAT;
-        texture(&map_tex[i], s->vram, SCE_GXM_TEXTURE_FORMAT_U8U8_00GR, 512, 512, round);
-        /* named from alpha to red: in U8_R111 the byte is the alpha, and red, green and blue are 1 */
-        texture(&vram_tex[i], s->vram, SCE_GXM_TEXTURE_FORMAT_U8_RRRR, 1024, 512, round);
-        texture(&pal_tex[i], s->pal, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, 256, 1, clamp);
+        texture(&bgs_tex[i], s->bgs, SCE_GXM_TEXTURE_FORMAT_U8_RRRR, GPU_BGS_W, GPU_MAP, round); /* not U8_R111: the byte is the alpha there */
+        texture(&pal_tex[i], s->pal, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, 256, 2, clamp);
         texture(&objs_tex[i], s->objs, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, GPU_W, 192, clamp);
         texture(&cpu_tex[i], s->cpu, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, GPU_W, 192, clamp);
-        texture(&curve_tex[i], curves + i * 256, SCE_GXM_TEXTURE_FORMAT_U8_RRRR, 256, 1, clamp);
+        texture(&curve_tex[i], s->curve, SCE_GXM_TEXTURE_FORMAT_U8_RRRR, 256, 2, clamp);
     }
-    memcpy(curves + i * 256, curve, 256);
+    Uint64 t0 = SDL_GetTicksNS();
+    gpu_textures(s, curve);
     GpuVert *v = verts[i];
+    static const GpuQuad *of[MAX_QUADS];
     int quads = 0, rects = 0, from[GPU_KINDS + 1];
     for (int kind = 0; kind < GPU_KINDS; kind++) { /* a program after another */
         from[kind] = quads;
         for (int b = 0; b < GPU_LISTS; b++)
-            for (int k = 0; k < s->n[b] && quads < MAX_QUADS; k++) if (s->quad[b][k].kind == kind) gpu_verts(&s->quad[b][k], v + quads++ * 4, 2.0f / w, -2.0f / h);
+            for (int k = 0; k < s->n[b] && quads < MAX_QUADS; k++) if (s->quad[b][k].kind == kind) of[quads] = &s->quad[b][k], gpu_verts(of[quads], v + quads * 4, 2.0f / w, -2.0f / h), quads++;
     }
     from[GPU_KINDS] = quads;
     for (int b = 0; b < GPU_LISTS; b++)
@@ -290,6 +284,8 @@ void vita_gpu_draw(SDL_Renderer *ren, const GpuSet *s, int w, int h, const uint8
             GpuQuad q = {.x0 = s->rect[b][k].x0, .x1 = s->rect[b][k].x1, .y0 = s->rect[b][k].y0, .y1 = s->rect[b][k].y1};
             gpu_verts(&q, v + (quads + rects++) * 4, 2.0f / w, -2.0f / h);
         }
+    static unsigned drawn, draws, failed, tiles; /* log */
+    static Uint64 ns, slow_ns;
     SceGxmContext *c;
     SceGxmShaderPatcher *patcher;
     VITA_GXM_ForeignBegin(ren, &c, &patcher);
@@ -298,13 +294,20 @@ void vita_gpu_draw(SDL_Renderer *ren, const GpuSet *s, int w, int h, const uint8
     sceGxmSetFrontStencilFunc(c, SCE_GXM_STENCIL_FUNC_ALWAYS, SCE_GXM_STENCIL_OP_KEEP, SCE_GXM_STENCIL_OP_KEEP, SCE_GXM_STENCIL_OP_KEEP, 0xFF, 0xFF);
     sceGxmSetVertexProgram(c, vertex_program);
     sceGxmSetVertexStream(c, 0, v);
-    sceGxmSetFragmentTexture(c, 0, &map_tex[i]), sceGxmSetFragmentTexture(c, 1, &vram_tex[i]), sceGxmSetFragmentTexture(c, 2, &pal_tex[i]);
-    sceGxmSetFragmentTexture(c, 3, &objs_tex[i]), sceGxmSetFragmentTexture(c, 4, &curve_tex[i]);
+    sceGxmSetFragmentTexture(c, 0, &bgs_tex[i]), sceGxmSetFragmentTexture(c, 1, &pal_tex[i]);
+    sceGxmSetFragmentTexture(c, 2, &objs_tex[i]), sceGxmSetFragmentTexture(c, 3, &curve_tex[i]);
     for (int kind = 0; kind < GPU_KINDS; kind++) {
-        int n = from[kind + 1] - from[kind];
-        if (!n) continue;
-        sceGxmSetFragmentProgram(c, compose_programs[kind]);
-        sceGxmDraw(c, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, indices + from[kind] * 6, (unsigned)n * 6);
+        if (from[kind + 1] > from[kind]) sceGxmSetFragmentProgram(c, compose_programs[kind]);
+        for (int a = from[kind], b; a < from[kind + 1]; a = b) {
+            for (b = a + 1; b < from[kind + 1] && gpu_alike(of[a], of[b]); b++) {}
+            float u[GPU_UNIFORMS][4];
+            void *buffer = NULL;
+            gpu_uniforms(of[a], u);
+            if (sceGxmReserveFragmentDefaultUniformBuffer(c, &buffer) < 0) { failed++; continue; }
+            sceGxmSetUniformDataF(buffer, uniforms[kind], 0, GPU_UNIFORMS * 4, &u[0][0]);
+            sceGxmDraw(c, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, indices + a * 6, (unsigned)(b - a) * 6);
+            draws++;
+        }
     }
     if (rects) {
         sceGxmSetFragmentProgram(c, pixels_program);
@@ -312,6 +315,16 @@ void vita_gpu_draw(SDL_Renderer *ren, const GpuSet *s, int w, int h, const uint8
         sceGxmDraw(c, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, indices + quads * 6, (unsigned)rects * 6);
     }
     VITA_GXM_ForeignEnd(ren);
-    gpu_drawn++, gpu_drawn_quads += (unsigned)(quads + rects);
+    Uint64 t1 = SDL_GetTicksNS();
+    tiles += s->drawn, ns += t1 - t0;
+    if (vita_opt.profile && drawn % 60 == 30) { /* now and then: how long the GPU takes, waited for */
+        int stride;
+        VITA_GXM_ForeignPixels(ren, SDL_GetRenderTarget(ren), &stride);
+        slow_ns = SDL_GetTicksNS() - t1;
+    }
+    if (++drawn == 300) {
+        if (vita_opt.profile) rt_log("gpu: a picture is %.1f ms to hand over, %u drawings, %u tiles renewed; the last waited for, %.1f ms; %u refused", (double)ns / 300e6, draws / 300, tiles / 300, (double)slow_ns / 1e6, failed);
+        drawn = draws = failed = tiles = 0, ns = 0;
+    }
     if (s->want) check(ren, s, curve);
 }

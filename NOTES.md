@@ -165,3 +165,10 @@ the game thread and a drawn one 25 ms more, with the game waiting for it.
 ## 00.14
 
 - The GPU's pictures were plain white on the console (00.12): the colour curve and the VRAM were `U8_R111` textures. GXM names a format's channels from alpha to red, so that one gives the byte as alpha and 1 in the others (vita2d's fonts use it so). `U8_RRRR` gives it in all four. The PC's test (OpenGL) has its own textures and could not see it.
+
+## 00.15
+
+- 00.14 on the console: the GPU's pictures are the CPU's to the pixel (seven comparisons). But where a room's layers are blended a picture took it some 44 ms ("ms a window frame"): the shader worked out map and tile for every pixel of every layer, 143 to 544 instructions (cgc). Now each set keeps up to 8 maps as pixels (`GpuSet.bgs`, 512 x 512 each, a palette index a byte), whose tiles are drawn on the display's thread as their map entry or their 16 KB of VRAM change (`gpu_textures`), and what is the same all over a piece comes as uniforms: 61 to 217 instructions, and a drawing for each run of alike pieces. More than 8 maps in a picture: the CPU draws it.
+- The sprites' line for the GPU is packed with NEON; sprites are drawn a tile's row at a time (they were 5-10 ms a picture in battles), and what only HD art reads is no longer kept without it. EGG_RENDER_CHECK compares both ways ("sprites check").
+- The rhythm: from 1 of 2 back to 1 of 1 after 2 s where a picture costs the threads under 9 ms, instead of up to 64 s after some vain tries.
+- Log: "gpu: a picture is ... ms to hand over", with the drawings, the tiles renewed, and how long the GPU takes (waited for, one picture in 60).
