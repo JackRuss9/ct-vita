@@ -44,8 +44,8 @@ static SceGxmProgram *programs[PROGRAMS];
 
 /* ---- compiling ---- */
 
-/* The console's compiler can end in "fatal internal error", and is of no use after it: even closing it brings the program
- * down (its release faults). So each way of compiling a program is noted before it is tried, in gpu-try.txt; if it fails the
+/* The console's compiler can end in "fatal internal error", and is of no use after an error of any kind: even closing it
+ * brings the program down (its release faults). So each way of compiling a program is noted before it is tried, in gpu-try.txt; if it fails the
  * program starts itself again and goes on to the next. What compiles is kept. */
 static const struct { const char *what; int simple; shark_opt opt; int fastmath, fastint; } ways[] = {
     {"O1", 0, SHARK_OPT_SAFE, 0, 0}, {"O3 and fast", 0, SHARK_OPT_FAST, 1, 1}, {"O1 without extensions", 1, SHARK_OPT_SAFE, 0, 0}, {"O0", 1, SHARK_OPT_SLOW, 0, 0},
@@ -72,7 +72,7 @@ static void shark_gives(void *p) {
 
 static void shark_says(const char *msg, shark_log_level level, int line) {
     if (msg && strstr(msg, "fatal")) fatal = 1;
-    if (level == SHARK_LOG_ERROR) rt_log("gpu: shader line %d: %s", line, msg);
+    if (msg) rt_log("gpu: shader line %d (%d): %s", line, (int)level, msg);
 }
 
 static uint32_t text_hash(const char *s) {
@@ -85,7 +85,7 @@ static int compiled; /* 1 done, -1 failed, 2 failed: start again for the next wa
 
 static int compile_all(SceSize argn, void *arg) {
     (void)argn, (void)arg;
-    int started = 0;
+    int started = 0, failed = 0;
     compiled = 1;
     for (int i = 0; i < PROGRAMS && compiled == 1; i++) {
         static char text[16384];
@@ -133,7 +133,8 @@ static int compile_all(SceSize argn, void *arg) {
         unsigned ms = (unsigned)(SDL_GetTicks() - t);
         if (!p || !bytes) {
             rt_log("gpu: shader %d not compiled (%s, %u ms, %u KB taken, %u bytes refused)", i, ways[way].what, ms, (unsigned)(taken_most >> 10), (unsigned)refused);
-            compiled = noted && fatal && way + 1 < WAYS ? 2 : -1;
+            compiled = noted && way + 1 < WAYS ? 2 : -1;
+            failed = 1;
             break;
         }
         programs[i] = SDL_malloc((bytes + 15) & ~15u);
@@ -143,7 +144,8 @@ static int compile_all(SceSize argn, void *arg) {
         rt_log("gpu: shader %d compiled (%s, %u ms, %u KB taken), %u bytes", i, ways[way].what, ms, (unsigned)(taken_most >> 10), (unsigned)bytes);
         SDL_SaveFile(path, programs[i], bytes);
     }
-    if (started && !fatal) shark_end();
+    vita_log_flush();
+    if (started && !fatal && !failed) shark_end(); /* after an error too, its release brings the program down */
     return sceKernelExitThread(0);
 }
 

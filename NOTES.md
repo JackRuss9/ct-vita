@@ -172,3 +172,7 @@ the game thread and a drawn one 25 ms more, with the game waiting for it.
 - The sprites' line for the GPU is packed with NEON; sprites are drawn a tile's row at a time (they were 5-10 ms a picture in battles), and what only HD art reads is no longer kept without it. EGG_RENDER_CHECK compares both ways ("sprites check").
 - The rhythm: from 1 of 2 back to 1 of 1 after 2 s where a picture costs the threads under 9 ms, instead of up to 64 s after some vain tries.
 - Log: "gpu: a picture is ... ms to hand over", with the drawings, the tiles renewed, and how long the GPU takes (waited for, one picture in 60).
+
+## 00.16
+
+- 00.15 did not start: the console's compiler refused shader 2 ("unexpected undeclared identifier 'color_at'", which cgc takes), an ordinary error, and `shark_end` after it faulted in `sceShaccCgReleaseCompiler` as after a fatal one. `color_at` and `bg_pixel` are macros now; after any failure the compiler is left alone, the log written at once with all its messages, and the next way tried in a new start, the CPU drawing if none does.
