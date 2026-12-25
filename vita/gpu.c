@@ -47,13 +47,13 @@ static SceGxmProgram *programs[PROGRAMS];
 /* ---- compiling ---- */
 
 /* The console's compiler can end in "fatal internal error", and is of no use after it: even closing it brings the program
- * down (its release faults). So each way of compiling a program is noted before it is tried, in gpu.try; if it fails the
+ * down (its release faults). So each way of compiling a program is noted before it is tried, in gpu-try.txt; if it fails the
  * program starts itself again and goes on to the next. What compiles is kept. */
 static const struct { const char *what; int simple; shark_opt opt; int fastmath, fastint; } ways[] = {
     {"O1", 0, SHARK_OPT_SAFE, 0, 0}, {"O3 and fast", 0, SHARK_OPT_FAST, 1, 1}, {"O1 without extensions", 1, SHARK_OPT_SAFE, 0, 0}, {"O0", 1, SHARK_OPT_SLOW, 0, 0},
 };
 enum { WAYS = (int)SDL_arraysize(ways) };
-#define TRY_FILE VITA_DATA_DIR "gpu.try"
+#define TRY_FILE VITA_DATA_DIR "gpu-try.txt"
 
 static int fatal;                          /* the compiler said so */
 static size_t taken, taken_most, refused;  /* the compiler's memory */
@@ -129,7 +129,7 @@ static int compile_all(SceSize argn, void *arg) {
         SDL_snprintf(note, sizeof note, "%08x %u\n", hash, way + 1);
         int noted = SDL_SaveFile(TRY_FILE, note, strlen(note));
         vita_log_flush();
-        uint32_t bytes = 0;
+        uint32_t bytes = (uint32_t)strlen(text); /* in: the text's length; out: the program's */
         Uint64 t = SDL_GetTicks();
         SceGxmProgram *p = shark_compile_shader_extended(text, &bytes, i ? SHARK_FRAGMENT_SHADER : SHARK_VERTEX_SHADER, ways[way].opt, ways[way].fastmath, 0, ways[way].fastint);
         unsigned ms = (unsigned)(SDL_GetTicks() - t);

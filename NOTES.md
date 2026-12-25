@@ -151,3 +151,8 @@ the game thread and a drawn one 25 ms more, with the game waiting for it.
 - The vertex shader only passes its inputs on; `gpu_verts` unpacks them. Why the compiler gave up on the other is not known: every such error met before, in another port, was with vertex shaders.
 - The shaders are compiled before the window is made (`vita_gpu_shaders`). If one ends in that error, the way it was compiled is noted in `ux0:data/ct/gpu.try`, the program starts itself again and tries the next of four; after the last the CPU draws. The log says how each went and the memory the compiler took.
 - Compared again on the PC: 2,400 frames of the world map and a house, no pixel differs.
+
+## 00.12
+
+- **Why no shader compiled** (00.10, 00.11): `shark_compile_shader_extended` takes the source's length in the variable where it leaves the program's, and it was given 0: an empty source, "fatal internal error" whatever the options. The notes of 00.11 on the vertex shader are therefore moot; the plainer one stays.
+- How often the game itself moves things, counted on the PC in frames of 60: characters in a house about 30, the world map's scroll while walking some 45 (its clouds included), its birds 60. So the DS shows 60 pictures a second, with characters at 30.
