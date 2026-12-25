@@ -37,6 +37,8 @@ typedef struct VitaOptions {
     int game_rate;  /* emulated time while the game's code runs, percent of real time */
     int log_fps;    /* seconds between performance lines in the log; 0 none */
     int profile;    /* the renderer's parts timed as well */
+    int reuse;      /* the bottom screen not drawn again while it is the same */
+    int rhythm;     /* pictures at an even rhythm: every frame, or one of every two */
     int threads;    /* renderer threads, 1-4 */
 } VitaOptions;
 extern VitaOptions vita_opt;

@@ -1147,7 +1147,7 @@ index 266a8d1..89a77f4 100644
              return 1;
          }
 diff --git a/runtime/sched.c b/runtime/sched.c
-index dccf474..91f17f3 100644
+index dccf474..339725a 100644
 --- a/runtime/sched.c
 +++ b/runtime/sched.c
 @@ -20,6 +20,10 @@
@@ -1161,7 +1161,7 @@ index dccf474..91f17f3 100644
  
  uint64_t rt_frame_count;
  
-@@ -38,7 +42,94 @@ static int line_phase = LINE_HBLANK;
+@@ -38,7 +42,96 @@ static int line_phase = LINE_HBLANK;
  static uint64_t halt_ns; /* the game thread's sleep waiting for an interrupt this frame (strips_frame) */
  static int time_dropped; /* host time dropped this frame (sched_now): the host too slow (strips_frame) */
  
@@ -1180,6 +1180,8 @@ index dccf474..91f17f3 100644
 +/* Where the game thread's time goes (paced time, sched_split_log); the rest is the game's own code and its events. */
 +enum { SPLIT_DRAW, SPLIT_END, SPLIT_WAIT, SPLIT_FRAMES, SPLIT_POLLS, SPLIT_SPINS, SPLIT_COUNT };
 +static Uint64 split_ns[SPLIT_COUNT], split_from[SPLIT_COUNT], split_at;
++
++unsigned long long sched_wait_ns(void) { return split_ns[SPLIT_WAIT]; }
 +
 +void sched_split_log(void) { /* from another thread: only reads the counters */
 +    Uint64 now[SPLIT_COUNT], d[SPLIT_COUNT], t = SDL_GetTicksNS(), span = t - split_at;
@@ -1256,7 +1258,7 @@ index dccf474..91f17f3 100644
      Uint64 t = strips_ticks_ns(); /* the clock is a system call on some phones (strips.h) */
      uint64_t now = base_cycles + (uint64_t)((double)(t - base_ns) * (RT_CLOCK_HZ / 1e9) * speed);
      /* Host stall: time more than VIDEO_MAX_LAG lines ahead of video is dropped, the game held up with it. Lines
-@@ -60,6 +151,7 @@ uint64_t sched_now(void) {
+@@ -60,6 +153,7 @@ uint64_t sched_now(void) {
  void rt_set_speed(int s) { SDL_SetAtomicInt(&speed_wanted, s); }
  
  int sched_video_lag(void) {
@@ -1264,7 +1266,7 @@ index dccf474..91f17f3 100644
      uint64_t line = sched_now() / RT_LINE_CYCLES;
      return line > line_done ? (int)SDL_min(line - line_done, (uint64_t)VIDEO_MAX_LAG) : 0;
  }
-@@ -69,6 +161,13 @@ int sched_speed(void) { return speed; }
+@@ -69,6 +163,13 @@ int sched_speed(void) { return speed; }
  
  void irq_changed(void) { rt_poll_pending = 1; }
  
@@ -1278,7 +1280,7 @@ index dccf474..91f17f3 100644
  void irq_raise(uint32_t bits) {
      irq_flags |= bits;
      rt_poll_pending = 1;
-@@ -85,6 +184,8 @@ static int irq_wanted(void) { return (io_get32(0x210) & irq_flags) != 0; }
+@@ -85,6 +186,8 @@ static int irq_wanted(void) { return (io_get32(0x210) & irq_flags) != 0; }
  
  /* ---- video timing ---- */
  
@@ -1287,7 +1289,7 @@ index dccf474..91f17f3 100644
  static uint16_t lyc(void) {
      uint16_t ds = io_get16(0x004);
      return (uint16_t)((ds >> 8) | ((ds & 0x80) << 1));
-@@ -92,8 +193,28 @@ static uint16_t lyc(void) {
+@@ -92,8 +195,28 @@ static uint16_t lyc(void) {
  
  /* Video time is the line whose events were raised last; it trails the host clock while drawing waits for
   * an interrupt handler (sched_update). Register reads catch up first. */
@@ -1316,7 +1318,7 @@ index dccf474..91f17f3 100644
      return (uint16_t)(line_done % RT_FRAME_LINES);
  }
  
-@@ -119,13 +240,16 @@ static void video_line_start(uint64_t abs_line) {
+@@ -119,13 +242,16 @@ static void video_line_start(uint64_t abs_line) {
      uint16_t ds = io_get16(0x004);
      if (line == 192) {
          rt_frame_count++;
@@ -1333,7 +1335,7 @@ index dccf474..91f17f3 100644
          battle_list_vblank();
          auto_battle_vblank();
          uint32_t keys = auto_battle_keys(ss_game_keys(rt_keys));
-@@ -183,6 +307,9 @@ static void timer_overflow(int n, uint32_t times) {
+@@ -183,6 +309,9 @@ static void timer_overflow(int n, uint32_t times) {
  }
  
  static void timers_update(uint64_t now) {
@@ -1343,7 +1345,7 @@ index dccf474..91f17f3 100644
      for (int n = 0; n < 4; n++) {
          Timer *t = &timers[n];
          if (!t->running || t->countup) continue;
-@@ -202,6 +329,7 @@ static void timers_update(uint64_t now) {
+@@ -202,6 +331,7 @@ static void timers_update(uint64_t now) {
  uint16_t timer_counter(int n) {
      Timer *t = &timers[n];
      if (!t->running || t->countup) return (uint16_t)t->count;
@@ -1351,7 +1353,7 @@ index dccf474..91f17f3 100644
      uint64_t now = sched_now();
      timers_update(now);
      return (uint16_t)(t->reload_used + ((now - t->start) >> t->shift));
-@@ -287,7 +415,6 @@ void dma_trigger(int start_mode) {
+@@ -287,7 +417,6 @@ void dma_trigger(int start_mode) {
   * gate's OBJ window square, a BG missing (fast forward beside the gate after Lucca arrives). Held lines catch up
   * once it waits, so game speed does not change. */
  #define FRAME_HOLD_MAX 128u /* lines */
@@ -1359,7 +1361,7 @@ index dccf474..91f17f3 100644
  
  /* Fast forward: the game waits for VBlank discarding any already raised (OS_WaitVBlankIntr), so a frame whose
   * work is not done by line 192 loses the VBlank and a whole frame of game time. At 2x a frame has half the host
-@@ -302,7 +429,7 @@ static Uint64 frame_start_ns; /* host time the current frame's line 0 started */
+@@ -302,7 +431,7 @@ static Uint64 frame_start_ns; /* host time the current frame's line 0 started */
  
  static int ff_hold(uint64_t *now) {
      uint64_t at = (line_done + 1) * RT_LINE_CYCLES; /* the start of the next line */
@@ -1368,7 +1370,7 @@ index dccf474..91f17f3 100644
          return 0;
      }
      Uint64 t = strips_ticks_ns();
-@@ -334,13 +461,22 @@ void sched_update(void) {
+@@ -334,13 +463,22 @@ void sched_update(void) {
              if (line - line_done >= VIDEO_MAX_LAG && !stepped) {
                  stepped = 1;
              } else {
@@ -1393,7 +1395,7 @@ index dccf474..91f17f3 100644
              line_phase = LINE_DRAWN;
          } else if (line_done >= line) {
              break;
-@@ -401,8 +537,16 @@ int rt_stop_game(uint32_t timeout_ms) {
+@@ -401,8 +539,16 @@ int rt_stop_game(uint32_t timeout_ms) {
  /* Requests a poll every 0.5 ms so long-running game code still sees interrupts and video timing. */
  static int SDLCALL poll_ticker(void *arg) {
      (void)arg;
@@ -1410,7 +1412,7 @@ index dccf474..91f17f3 100644
          rt_poll_pending = 1;
      }
      return 0;
-@@ -425,16 +569,46 @@ void sched_init(void) {
+@@ -425,16 +571,46 @@ void sched_init(void) {
      }
  }
  
@@ -1457,7 +1459,7 @@ index dccf474..91f17f3 100644
  }
  
  /* Cycles until the next scanline boundary or timer overflow. */
-@@ -455,12 +629,20 @@ void rt_halt(CPU *cpu) {
+@@ -455,12 +631,20 @@ void rt_halt(CPU *cpu) {
          sched_update();
          if (irq_wanted()) break;
          uint64_t cycles = next_event_delay();
@@ -1479,10 +1481,10 @@ index dccf474..91f17f3 100644
  
  void rt_intr_wait(CPU *cpu, int discard, uint32_t mask) {
 diff --git a/runtime/snd.c b/runtime/snd.c
-index 518d0a1..37ed22f 100644
+index 518d0a1..2c32abe 100644
 --- a/runtime/snd.c
 +++ b/runtime/snd.c
-@@ -857,11 +857,29 @@ static uint16_t bgm_channels(void) {
+@@ -857,11 +857,41 @@ static uint16_t bgm_channels(void) {
   * and output by emulated time ran short of the device's rate, its queue running dry every 0.6 s (the music
   * stuttered). With Fast forward sound at Music only, the other channels are muted meanwhile. The
   * music's channels play at the Music volume, the others at the Effects volume. */
@@ -1493,14 +1495,26 @@ index 518d0a1..37ed22f 100644
 +extern double spu_pitch;
 +unsigned snd_stretched; /* driver frames made longer (log) */
 +static double stretch(void) {
-+    static double k = 1;
++    static double k = 1, level = 0.045, need = 1; /* streams: the queue's average, and the stretch it has shown to need */
 +    double left = spu_queued(), want = left > 0.045 ? 1 : 1 + (0.045 - left) / 0.045 * 1.5;
 +    int streams = 0;
 +    for (int i = 0; i < SND_ALARMS; i++) streams |= alarms[i].active && alarms[i].period;
-+    k += (want - k) * (streams ? 0.06 : 0.25); /* a stream's pitch goes with it: slowly, or it wavers */
-+    if (k < 1.02) return spu_pitch = 1;
++    if (streams) {
++        /* Their pitch goes with it, and the queue goes up and down by a frame's worth each frame: followed at once, the
++         * movies' music wavered by a semitone and more. So by its average, slowly; at once only when it is about to run dry. */
++        level += (SDL_min(left, 0.2) - level) * 0.02;
++        need = SDL_clamp(need + (0.040 - level) * 0.005, 1, 1.6);
++        k = SDL_clamp(need + (0.040 - level) * 2, 1, 2);
++        if (left < 0.012) k = SDL_max(k, 1 + (0.012 - left) / 0.012);
++        spu_pitch = 1 / k;
++        if (k > 1.02) snd_stretched++;
++        return k;
++    }
++    level = 0.045, need = 1;
++    k += (want - k) * 0.25;
++    spu_pitch = 1;
++    if (k < 1.02) return 1;
 +    snd_stretched++;
-+    spu_pitch = streams ? 1 / k : 1;
 +    return k;
 +}
 +
@@ -1513,7 +1527,7 @@ index 518d0a1..37ed22f 100644
      float music_gain = display_music_volume(), effects_gain = display_effects_volume();
      if (speed > 1 && display_setting_get(SET_FF_SOUND) == FF_SOUND_MUSIC) effects_gain = 0;
      if (speed == 1 || display_setting_get(SET_FF_MUSIC) != FF_MUSIC_NORMAL) {
-@@ -1067,6 +1085,9 @@ void snd_command_list(uint32_t list) {
+@@ -1067,6 +1097,9 @@ void snd_command_list(uint32_t list) {
  }
  
  void snd_update(uint64_t now) {
@@ -2122,7 +2136,7 @@ index 99ef080..df3c0ba 100644
  /* Tests: the rows' scroll (layer rows), and the row whose choice list is open (-1: none). */
  float tmenu_offset(void);
 diff --git a/runtime/video.c b/runtime/video.c
-index ce36efb..fd080a1 100644
+index ce36efb..0534236 100644
 --- a/runtime/video.c
 +++ b/runtime/video.c
 @@ -11,7 +11,14 @@
@@ -2144,7 +2158,7 @@ index ce36efb..fd080a1 100644
   * rows above the screen shown, x256. */
  typedef struct { int top, fx, rows; } Rise;
  enum { ROWS_ALL = 1 << 20 };
-+enum { BANDS = 5, LANES = 2 + BANDS }; /* the pieces of a frame drawn while the game goes on (bands_start) */
++enum { BANDS = 7, LANES = 2 + BANDS }; /* the pieces of a frame drawn while the game goes on (bands_start) */
 +/* What is drawn from: the console's memory, or the copy bands_start made. */
 +static const uint8_t *draw_pal = rt_palette, *draw_oam = rt_oam;
  
@@ -2180,7 +2194,7 @@ index ce36efb..fd080a1 100644
   * the renderer's parts, logged every 60 frames. Read at video_reset. */
 -static int render_check, render_profile;
 +static int mix_fast_on; /* mix_fast.h */
-+static int defer_on, bands_on, bands_busy, reuse_bottom = 1;
++static int defer_on, bands_on, bands_busy, reuse_bottom = 1, rhythm_on = 1;
 +static uint8_t **draw_lcdc = lcdc;
 +void video_vram_changed(void);
 +/* The renderer's parts timed (EGG_RENDER_PROFILE): one frame in fifteen, as the clock's reads cost the Vita more than
@@ -2237,11 +2251,11 @@ index ce36efb..fd080a1 100644
      if (!present_lock) present_lock = SDL_CreateMutex();
      if (!present_cond) present_cond = SDL_CreateCondition();
 -    render_check = SDL_getenv("EGG_RENDER_CHECK") != NULL, render_profile = SDL_getenv("EGG_RENDER_PROFILE") != NULL;
-+    mix_fast_on = !SDL_getenv("EGG_SLOW_MIX"), defer_on = !SDL_getenv("EGG_LINE_BY_LINE") && rt_paced, bands_on = defer_on && !SDL_getenv("EGG_NO_BANDS"), reuse_bottom = !SDL_getenv("EGG_NO_REUSE");
++    mix_fast_on = !SDL_getenv("EGG_SLOW_MIX"), defer_on = !SDL_getenv("EGG_LINE_BY_LINE") && rt_paced, bands_on = defer_on && !SDL_getenv("EGG_NO_BANDS"), reuse_bottom = !SDL_getenv("EGG_NO_REUSE"), rhythm_on = !SDL_getenv("EGG_NO_RHYTHM");
 +    video_vram_changed();
 +    render_check = SDL_getenv("EGG_RENDER_CHECK") != NULL, profile_on = SDL_getenv("EGG_RENDER_PROFILE") != NULL;
 +#ifdef __vita__
-+    profile_on = vita_opt.profile, render_check = vita_opt.check, mix_fast_on = vita_opt.fast_mix, defer_on = vita_opt.fast_halt && vita_opt.frame_draw, bands_on = defer_on && vita_opt.beside;
++    profile_on = vita_opt.profile, render_check = vita_opt.check, mix_fast_on = vita_opt.fast_mix, defer_on = vita_opt.fast_halt && vita_opt.frame_draw, bands_on = defer_on && vita_opt.beside, reuse_bottom = vita_opt.reuse, rhythm_on = vita_opt.rhythm;
 +#endif
      video_vramcnt_written();
  }
@@ -2645,7 +2659,7 @@ index ce36efb..fd080a1 100644
      if (memcmp(&now.eng, &ref->eng, sizeof now.eng)) {
          const uint8_t *a = (const uint8_t *)&ref->eng, *b = (const uint8_t *)&now.eng;
          size_t k = 0;
-@@ -5246,14 +5349,365 @@ static int frame_skipped(void) {
+@@ -5246,14 +5349,422 @@ static int frame_skipped(void) {
  }
  
  static void side_line(void *ctx) {
@@ -2713,6 +2727,14 @@ index ce36efb..fd080a1 100644
 +static int bottom_known, bottom_same, bottom_vram, bottom_seen; /* drawn whole from bottom_key; so is this frame; its VRAM changed; marker_seen after */
 +
 +static unsigned frames_reused;
++/* The rhythm the pictures come at: each frame of the game, or, where the host cannot draw them all, one of every two.
++ * Skipped as they came, a picture stood for two frames, then three, then two again, and what stands still in the
++ * world shook from side to side as the view scrolled. */
++static int rhythm = 1;
++static int bands_last;        /* the last frame drawn was drawn beside the game */
++static uint64_t sync_start_ns, sync_end_ns, help_ns; /* the game's own thread: a frame's copy, its end, its help (log) */
++static unsigned frames_drawn_ever;
++static uint64_t bands_cost;   /* how long the last one took the threads */
 +
 +void video_vram_changed(void) { memset(video_vram_dirty, 1, sizeof video_vram_dirty); }
 +
@@ -2731,7 +2753,12 @@ index ce36efb..fd080a1 100644
 +        int k = SDL_AddAtomicInt(&bands_next, 1);
 +        if (k >= n_bands) return;
 +        band_draw(&bands[k]);
-+        if (SDL_AddAtomicInt(&bands_left, -1) == 1) bands_ns += SDL_GetTicksNS() - bands_from;
++#ifndef __vita__
++        static int slow = -1; /* EGG_BAND_MS: a slower host, for tests: each piece takes that much longer */
++        if (slow < 0) slow = SDL_getenv("EGG_BAND_MS") ? SDL_atoi(SDL_getenv("EGG_BAND_MS")) : 0;
++        if (slow) SDL_Delay((Uint32)slow);
++#endif
++        if (SDL_AddAtomicInt(&bands_left, -1) == 1) bands_cost = SDL_GetTicksNS() - bands_from, bands_ns += bands_cost;
 +    }
 +}
 +
@@ -2872,6 +2899,8 @@ index ce36efb..fd080a1 100644
 +        }
 +    }
 +    if (!bands_threads) return 0;
++    uint64_t t0 = SDL_GetTicksNS();
++    SDL_SetAtomicInt(&bands_next, BANDS * 1000); /* a thread still leaving the last frame finds nothing here */
 +    bands_copy();
 +    draw_pal = shadow_pal, draw_oam = shadow_oam, draw_lcdc = sh_lcdc;
 +    bands_early_powcnt = io_get16(0x304);
@@ -2883,9 +2912,9 @@ index ce36efb..fd080a1 100644
 +        bands_check();
 +        return 1;
 +    }
-+    bands_from = SDL_GetTicksNS();
++    bands_from = SDL_GetTicksNS(), sync_start_ns += bands_from - t0;
 +    SDL_SetAtomicInt(&bands_left, n_bands - bottom_same), SDL_SetAtomicInt(&bands_next, bottom_same);
-+    bands_busy = 1, frames_bands++;
++    bands_busy = 1, frames_bands++, frames_drawn_ever++, bands_last = 1;
 +    for (int i = 0; i < bands_threads; i++) SDL_SignalSemaphore(bands_go);
 +    return 1;
 +}
@@ -2894,13 +2923,50 @@ index ce36efb..fd080a1 100644
 +
 +/* Once done: the Engines as the frame left them, and the picture presented. */
 +static void finish_bands_frame(void) {
++    uint64_t t0 = SDL_GetTicksNS();
 +    bands_merge();
 +    bands_busy = 0;
-+    uint64_t t0 = SDL_GetTicksNS();
 +    end_frame();
++    sync_end_ns += SDL_GetTicksNS() - t0;
 +    sched_drawn(t0);
 +    draw_pal = rt_palette, draw_oam = rt_oam, draw_lcdc = lcdc, obj_listed = 0;
 +    strips_alone(0);
++}
++
++/* The next frame begins with the last picture not done: the game's thread takes what is left of it. */
++enum { HELP_MAX_MS = 9 };
++static void bands_help(void) {
++    uint64_t t0 = SDL_GetTicksNS();
++    bands_work();
++    while (!bands_done() && SDL_GetTicksNS() - t0 < (uint64_t)HELP_MAX_MS * SDL_NS_PER_MS) {
++#ifdef __vita__
++        vita_sleep_ns(200000);
++#else
++        SDL_DelayNS(100000);
++#endif
++    }
++    help_ns += SDL_GetTicksNS() - t0;
++    sched_drawn(t0);
++    if (bands_done()) finish_bands_frame();
++}
++
++/* Once a second: the rhythm the host can hold. late: frames whose picture could not be begun. */
++static void rhythm_set(int late) {
++    static uint64_t wait_was, sync_was, next_try;
++    static unsigned frames_was;
++    static int patience = 4;
++    uint64_t wait = sched_wait_ns(), sync = sync_start_ns + sync_end_ns, now = SDL_GetTicksNS();
++    unsigned drawn = frames_drawn_ever - frames_was;
++    double w = (double)(wait - wait_was) / 60e6, k = drawn ? (double)(sync - sync_was) / 1e6 / drawn + 0.8 : 0; /* ms: left over by a frame; a picture's cost to the game */
++    if (rhythm == 1 && late > 4) {
++        rhythm = 2;
++        patience = now < next_try ? SDL_min(patience * 2, 64) : 4; /* tried in vain */
++        next_try = now + (uint64_t)patience * SDL_NS_PER_SECOND;
++    } else if (rhythm == 2 && now >= next_try && w > k / 2 + 1 && bands_cost < 13 * SDL_NS_PER_MS) {
++        rhythm = 1;
++        next_try = now + 5 * SDL_NS_PER_SECOND;
++    }
++    wait_was = wait, sync_was = sync, frames_was = frames_drawn_ever;
 +}
 +
 +/* The frame under way finished, for what cannot go on beside it (a state loaded or saved, a reset). */
@@ -2963,7 +3029,7 @@ index ce36efb..fd080a1 100644
 +        sched_drawn(t0);
 +        return;
 +    }
-+    bottom_known = 0;
++    bottom_known = bands_last = 0;
 +    list_objs();
 +    if (strips_side_must(side_kept, NULL)) {
 +        draw_kept(0);
@@ -3000,8 +3066,13 @@ index ce36efb..fd080a1 100644
 +        gx_frame_start();
 +        if (bands_busy && bands_done()) finish_bands_frame();
 +        movie_frame = bands_on && movie_running();
-+        skip_frame = bands_busy || frame_skipped(); /* drawn when the one before is */
-+        frames_busy += bands_busy;
++        static int turn, nth_frame, late;
++        int rest = rhythm == 2 && rhythm_on && bands_last && (turn ^= 1); /* the other one of the two */
++        if (bands_busy && !rest && rhythm_on && sched_video_lag() < 72) bands_help();
++        late += bands_busy && !rest;
++        if (++nth_frame == 60) rhythm_set(late), nth_frame = late = 0;
++        skip_frame = bands_busy || rest || frame_skipped(); /* drawn when the one before is */
++        frames_busy += bands_busy || rest;
 +    }
      if (skip_frame) return;
 +    if (line) bottom_known = 0;
@@ -3012,7 +3083,7 @@ index ce36efb..fd080a1 100644
      if (line == 0) hd_on = gfxmod_hd_scale() > 0;
      if (line && engines_apart && own_rows(&engines[0], line) && own_rows(&engines[1], line) && strips_side(side_line, &line)) {
          draw_engine_rows(&engines[0], line);
-@@ -5330,9 +5784,17 @@ static void ui_to_edges(int w, int rows, int shown) {
+@@ -5330,9 +5841,17 @@ static void ui_to_edges(int w, int rows, int shown) {
  }
  
  void video_end_frame(void) {
@@ -3031,7 +3102,7 @@ index ce36efb..fd080a1 100644
          log_frames = 0;
          if (render_check) {
              uint64_t ref_t = check_ref_by[0] + check_ref_by[1], new_t = check_new_by[0] + check_new_by[1];
-@@ -5341,12 +5803,17 @@ void video_end_frame(void) {
+@@ -5341,12 +5860,20 @@ void video_end_frame(void) {
              check_lines_by[0] = check_lines_by[1] = check_bad_by[0] = check_bad_by[1] = 0;
              check_ref_by[0] = check_ref_by[1] = check_new_by[0] = check_new_by[1] = 0;
          }
@@ -3048,11 +3119,27 @@ index ce36efb..fd080a1 100644
 +            rt_log("lines: %u flushes in 60 drawn frames, %u early", flushes, flushes_early), flushes = flushes_early = 0;
 +            if (frames_bands) rt_log("beside the game: %u frames, %.1f ms each, bottom screen as it was in %u, %u VRAM pages copied a frame, %u frames skipped meanwhile", frames_bands,
 +                                     (double)bands_ns / 1e6 / frames_bands, frames_reused, pages_copied / frames_bands, frames_busy);
++            if (frames_bands) rt_log("beside, the game's part: %.1f ms to begin, %.1f to end, %.1f helping; rhythm 1 of %d", (double)sync_start_ns / 1e6 / frames_bands,
++                                     (double)sync_end_ns / 1e6 / frames_bands, (double)help_ns / 1e6 / frames_bands, rhythm);
++            sync_start_ns = sync_end_ns = help_ns = 0;
 +            frames_bands = frames_busy = pages_copied = frames_reused = 0, bands_ns = 0;
              SDL_memset(prof_by, 0, sizeof prof_by);
          }
      }
-@@ -5431,7 +5898,7 @@ void video_end_frame(void) {
+@@ -5357,10 +5884,11 @@ void video_end_frame(void) {
+     const Engine *et = &engines[a_top ? 0 : 1];
+     int m = et->margin, mb = eb->margin, w = SCREEN_W + 2 * m;
+     int rows = et->rows, h = SCREEN_H + 2 * rows; /* the top screen's picture, with the zoom out's rows */
++    int bottom_kept = bottom_same && a_top && present_from == SS_FROM_WIDE; /* there already */
+     SDL_LockMutex(present_lock);
+     for (int y = 0; y < SCREEN_H; y++) {
+         memcpy(&present[0][y * SCREEN_W], &ft[(y + rows) * VIDEO_LINE_MAX + m], SCREEN_W * 4);
+-        memcpy(&present[1][y * SCREEN_W], &fb[y * VIDEO_LINE_MAX + mb], SCREEN_W * 4);
++        if (!bottom_kept) memcpy(&present[1][y * SCREEN_W], &fb[y * VIDEO_LINE_MAX + mb], SCREEN_W * 4);
+     }
+     for (int y = 0; y < h; y++) memcpy(&present_wide[y * w], &ft[y * VIDEO_LINE_MAX], (size_t)w * 4);
+     present_shifted_on = eb->sel_shift && mb == m; /* as wide as the top screen's (the margin read for each) */
+@@ -5431,7 +5959,7 @@ void video_end_frame(void) {
                  if (u) present_hd_main[i].below = (uint16_t)((u >> 3 & 31) | (u >> 11 & 31) << 5 | (u >> 19 & 31) << 10);
              }
          }
@@ -3061,7 +3148,7 @@ index ce36efb..fd080a1 100644
          hd_stamp++;
      }
      present_bottom_top_on = eb->track_top;
-@@ -5497,6 +5964,9 @@ uint64_t video_frame_serial(int *camera_dx, int *camera_dy, int *cut, uint64_t *
+@@ -5497,6 +6025,9 @@ uint64_t video_frame_serial(int *camera_dx, int *camera_dy, int *cut, uint64_t *
  }
  
  void video_state(RtStateIO *s) {
@@ -3072,10 +3159,10 @@ index ce36efb..fd080a1 100644
          RT_STATE(s, engines[i].ref_x);
          RT_STATE(s, engines[i].ref_y);
 diff --git a/runtime/video.h b/runtime/video.h
-index 9291382..2b0e2dc 100644
+index 9291382..160c408 100644
 --- a/runtime/video.h
 +++ b/runtime/video.h
-@@ -1,6 +1,15 @@
+@@ -1,6 +1,16 @@
  /* 2D graphics engines, VRAM banking and frame output. */
  #pragma once
  
@@ -3085,6 +3172,7 @@ index 9291382..2b0e2dc 100644
 +void video_flush(int early);        /* draws them */
 +int video_defer_line(int line);     /* keeps one: 0 if it must be drawn now */
 +void sched_drawn(unsigned long long since); /* sched.c: host time spent drawing since then */
++unsigned long long sched_wait_ns(void); /* the time waited for the clock so far */
 +void irq_unmasked(void);            /* sched.c */
 +
 +

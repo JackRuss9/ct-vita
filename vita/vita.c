@@ -20,7 +20,7 @@ unsigned int _newlib_heap_size_user = 176u << 20;
 unsigned int sceUserMainThreadStackSize = 2u << 20;
 unsigned int _sceUserMainThreadStackSize = 2u << 20;
 
-VitaOptions vita_opt = {.beside = 1, .fast_halt = 1, .fast_mix = 1, .frame_draw = 1, .game_rate = 50, .log_fps = 5, .profile = 1, .threads = 3};
+VitaOptions vita_opt = {.beside = 1, .fast_halt = 1, .fast_mix = 1, .frame_draw = 1, .game_rate = 50, .log_fps = 5, .profile = 1, .reuse = 1, .rhythm = 1, .threads = 3};
 static int core3; /* CapUnlocker gives the program the fourth core */
 
 /* ---- options ---- */
@@ -34,6 +34,8 @@ static const struct { const char *key; int *value; int lo, hi; const char *what;
     {"game_rate", &vita_opt.game_rate, 5, 100, "the console's clock while the game's code runs, percent of real time"},
     {"log_fps", &vita_opt.log_fps, 0, 60, "seconds between performance lines in ct.log, 0 none"},
     {"profile", &vita_opt.profile, 0, 1, "time the renderer's parts too"},
+    {"reuse", &vita_opt.reuse, 0, 1, "the bottom screen is not drawn again while nothing on it changes"},
+    {"rhythm", &vita_opt.rhythm, 0, 1, "pictures at an even rhythm: every frame, or exactly one of every two"},
     {"threads", &vita_opt.threads, 1, 4, "threads that draw"},
 };
 

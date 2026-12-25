@@ -112,3 +112,13 @@ the game thread and a drawn one 25 ms more, with the game waiting for it.
 - Screens the layout does not show are no longer colour-corrected and uploaded.
 - Mods on the Vita: cutscenes, music and sounds need FFmpeg, which this build leaves out; shaders need OpenGL;
   translation patches are applied as the game is built, so not here.
+
+## 00.07
+
+- **Movies' speed.** The player (`f_ov017_02198670`) decodes ahead and then goes round a loop until an interrupt changes a word. `rt_poll` recognised that and skipped time ahead, but forgot it at each interrupt (the handlers poll at places of their own), so the loop ran until the next tick, half a millisecond each time. Remembered now: the game's part of a movie frame went from 2.4 to 0.8 ms on the PC.
+- **Movies drawn beside the game** (`movie_frame`): as the field; and the decoder's writes to VRAM no longer draw the frame's lines so far (up to 19 times a frame on the console).
+- **Movies' sound.** The pitch followed the audio queue's level at once, and wavered by up to 6% even at full speed. It now goes by the queue's average (`stretch`): some tenths of a percent.
+- **The bottom screen is drawn when it changes** (`bottom_compare`, `reuse` in vita.ini): the same in 39 to 60 of every 60 pictures, and it was the dearest piece (11-20 ms on the console).
+- **An even rhythm** (`rhythm`): the game's thread helps to finish a picture that is late (`bands_help`); where that is not enough, exactly one of every two frames is drawn. Pictures came every 2, 3, 2... frames, and still characters seemed to shake as the view scrolled. `rhythm_set` goes back to every frame when there is time for it.
+- Log: "bottom screen as it was in N", "beside, the game's part: ... rhythm 1 of N".
+- Checked on the PC: field, forest, world map, battle and the opening movie, frame by frame against the whole drawing (`bands check`: no differences). `EGG_BAND_MS=n` makes the PC a slower host.
