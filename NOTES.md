@@ -176,3 +176,13 @@ the game thread and a drawn one 25 ms more, with the game waiting for it.
 ## 00.16
 
 - 00.15 did not start: the console's compiler refused shader 2 ("unexpected undeclared identifier 'color_at'", which cgc takes), an ordinary error, and `shark_end` after it faulted in `sceShaccCgReleaseCompiler` as after a fatal one. `color_at` and `bg_pixel` are macros now; after any failure the compiler is left alone, the log written at once with all its messages, and the next way tried in a new start, the CPU drawing if none does.
+
+## 00.17
+
+- 00.16 on the console: every shader compiled, all comparisons 0, a picture 3-4 ms of the GPU's (up to 11), and pictures shown at 60 where the threads keep up.
+- A frame with a text box has its top screen in four bands as any other (it was one piece, 20 ms): the box's first line is the least of the bands', and the lines at the top it is on (`top_box_now`) are put together after (`band_box`).
+- While only the map in the corner shows it, a bottom screen that changed is drawn for one picture of four ("waiting in" in the log); its half megabyte for the map is copied only when it is another.
+- `ws_fill_margins` was 83% of a frame's start (callgrind): some thousand tiles of the room looked up through the game's memory each time. `room_look` reads the masks and the tileset's place once while it works.
+- `box_waves_find` (10 ms where the HDMA sways a layer) is only asked when its answer is used, with the zoom out or the camera's glide.
+- The GPU's copy of the VRAM counts changes by 512 bytes, not 16 KB: an animated tile renewed some 2,700 tiles a picture.
+- Shaders left by earlier versions are removed once the present ones are there.

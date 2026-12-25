@@ -83,6 +83,26 @@ static uint32_t text_hash(const char *s) {
 
 static int compiled; /* 1 done, -1 failed, 2 failed: start again for the next way */
 
+/* The programs earlier versions left there. Only files named as these are, gpu-<number>-<8 hex digits>.gxp. */
+static uint32_t kept_hash[PROGRAMS];
+static void old_programs(void) {
+    int n = 0, gone = 0;
+    char **names = SDL_GlobDirectory(VITA_DATA_DIR, "gpu-*.gxp", 0, &n);
+    for (int k = 0; names && k < n; k++) {
+        int i, end = 0;
+        unsigned hash;
+        if (sscanf(names[k], "gpu-%d-%8x.gxp%n", &i, &hash, &end) != 2 || !end || names[k][end] || (i >= 0 && i < PROGRAMS && kept_hash[i] == hash)) continue;
+        char path[160];
+        SDL_snprintf(path, sizeof path, VITA_DATA_DIR "%s", names[k]);
+        gone += SDL_RemovePath(path);
+    }
+    SDL_free(names);
+    if (gone) rt_log("gpu: %d shaders of earlier versions removed", gone);
+    size_t size;
+    void *old = SDL_LoadFile(VITA_DATA_DIR "gpu.try", &size); /* 00.11's note */
+    if (old) SDL_free(old), SDL_RemovePath(VITA_DATA_DIR "gpu.try");
+}
+
 static int compile_all(SceSize argn, void *arg) {
     (void)argn, (void)arg;
     int started = 0, failed = 0;
@@ -94,6 +114,7 @@ static int compile_all(SceSize argn, void *arg) {
         else SDL_snprintf(text, sizeof text, "#define LAYERS %d\n#define BLEND %d\n%s", kind % 4 + 1, kind / 4, compose_cg);
         unsigned hash = (unsigned)text_hash(text), tried_hash = 0, way = 0;
         char path[128], note[64];
+        kept_hash[i] = hash;
         SDL_snprintf(path, sizeof path, VITA_DATA_DIR "gpu-%d-%08x.gxp", i, hash);
         size_t size = 0;
         void *kept = SDL_LoadFile(path, &size);
@@ -144,6 +165,7 @@ static int compile_all(SceSize argn, void *arg) {
         rt_log("gpu: shader %d compiled (%s, %u ms, %u KB taken), %u bytes", i, ways[way].what, ms, (unsigned)(taken_most >> 10), (unsigned)bytes);
         SDL_SaveFile(path, programs[i], bytes);
     }
+    if (compiled == 1) old_programs();
     vita_log_flush();
     if (started && !fatal && !failed) shark_end(); /* after an error too, its release brings the program down */
     return sceKernelExitThread(0);
