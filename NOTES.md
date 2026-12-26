@@ -204,3 +204,11 @@ the game thread and a drawn one 25 ms more, with the game waiting for it.
 - `MI_CpuFill8`, `MI_CpuCopy8`, `MI_UncompressLZ8` and `MI_UncompressLZ16` in C, for the loads (which functions matter: seen in HctrRB's egg-of-time-vita; the code is another). `EGG_CHECK_NATIVE`: 220,000 calls, 0 differ.
 - Movies: `mods/cutscenes/<name>.mp4`, or the Steam copy's, play on SceAvPlayer (movie_hw.c, vita/movie.c), with an output port of their own for the sound. One it cannot play leaves the game's own. vita.ini: `movies`.
 - `tools/hd_movies.py` makes them from the ROM's. The DS movies are 256x142 inside black bars, 16:9, at 15 pictures a second, in YCoCg.
+
+## 00.20
+
+- 00.19 on the console: the sound ran dry twice, both as it started, and never again in four minutes; 36 of 51 five-second stretches at 55 pictures a second or more, the mean 54.2.
+- A portal standing open in a room was 30 pictures a second: `window_margins` fitted lines to its circle, 12 ms a frame, always with the same result. What it finds for the last four sets of window lines is kept, and `fit_edge` counts its points four at a time and stops when a line cannot win. On the PC, 0.40 ms to 0.07, as without the portal.
+- The warp's tunnel is drawn by the GPU too: its BG3 is a turned one (mode 1), which none of the pieces took. Its line is worked out as places in the palette, into the last place of `bgs` (`gpu_flat_line`); its 128 x 128 map is made one picture first, so a pixel is one look. The sprites are stretched to the wide picture with NEON (stretch.h).
+- Log: "late in", the game's last returns when the sound's keeper finds it late: where the time of a scene change goes.
+- Checked on the PC from two of the user's save states (portal, tunnel, forest, a battle): 5,700 frames, 0 differ.
