@@ -45,6 +45,7 @@ typedef struct VitaOptions {
     int frame_draw; /* a frame's lines drawn together at its end, each screen on its core (video_flush) */
     int game_rate;  /* emulated time while the game's code runs, percent of real time */
     int gpu;        /* the top screen's layers put together by the GPU (gpu.c) */
+    int gpu_box;    /* a text box's lines too */
     int keep_sound; /* the sound goes on by itself while the game is late (snd.c) */
     int log_fps;    /* seconds between performance lines in the log; 0 none */
     int movies;     /* MP4 files in place of the game's movies (movie.c) */

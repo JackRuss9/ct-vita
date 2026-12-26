@@ -21,7 +21,7 @@ unsigned int _newlib_heap_size_user = 192u << 20;
 unsigned int sceUserMainThreadStackSize = 2u << 20;
 unsigned int _sceUserMainThreadStackSize = 2u << 20;
 
-VitaOptions vita_opt = {.beside = 1, .fast_halt = 1, .fast_mix = 1, .frame_draw = 1, .game_rate = 50, .gpu = 1, .keep_sound = 1, .log_fps = 5, .movies = 1, .profile = 1, .reuse = 1, .rhythm = 1, .sound = 1, .threads = 3};
+VitaOptions vita_opt = {.beside = 1, .fast_halt = 1, .fast_mix = 1, .frame_draw = 1, .game_rate = 50, .gpu = 1, .gpu_box = 1, .keep_sound = 1, .log_fps = 5, .movies = 1, .profile = 1, .reuse = 1, .rhythm = 1, .sound = 1, .threads = 3};
 static int core3; /* CapUnlocker gives the program the fourth core */
 
 /* ---- options ---- */
@@ -34,6 +34,7 @@ static const struct { const char *key; int *value; int lo, hi; const char *what;
     {"frame_draw", &vita_opt.frame_draw, 0, 1, "draw a whole frame at once, each screen on its core"},
     {"game_rate", &vita_opt.game_rate, 5, 100, "the console's clock while the game's code runs, percent of real time"},
     {"gpu", &vita_opt.gpu, 0, 1, "the GPU puts the top screen's layers together (needs libshacccg.suprx; the first start compiles its shaders)"},
+    {"gpu_box", &vita_opt.gpu_box, 0, 1, "the lines of a text box too (with gpu)"},
     {"keep_sound", &vita_opt.keep_sound, 0, 1, "the sound goes on at its pace while the game is late"},
     {"log_fps", &vita_opt.log_fps, 0, 60, "seconds between performance lines in ct.log, 0 none"},
     {"movies", &vita_opt.movies, 0, 1, "mods/cutscenes/<name>.mp4, or the Steam copy's, in place of the game's movies"},

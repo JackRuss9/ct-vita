@@ -306,7 +306,7 @@ void vita_gpu_draw(SDL_Renderer *ren, GpuSet *s, int w, int h, const uint8_t *cu
     if (!sets_known[i]) {
         sets_known[i] = 1;
         const SceGxmTextureAddrMode clamp = SCE_GXM_TEXTURE_ADDR_CLAMP, round = SCE_GXM_TEXTURE_ADDR_REPEAT;
-        texture(&bgs_tex[i], s->bgs, SCE_GXM_TEXTURE_FORMAT_U8_RRRR, GPU_BGS_W, GPU_MAP, round); /* not U8_R111: the byte is the alpha there */
+        texture(&bgs_tex[i], s->bgs, SCE_GXM_TEXTURE_FORMAT_U8_RRRR, GPU_BGS_W, GPU_BGS_H, round); /* not U8_R111: the byte is the alpha there */
         texture(&pal_tex[i], s->pal, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, 256, 2, clamp);
         texture(&objs_tex[i], s->objs, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, GPU_W, 192, clamp);
         texture(&cpu_tex[i], s->cpu, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, GPU_W, 192, clamp);
