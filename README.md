@@ -88,6 +88,6 @@ System Settings, where they can be changed.
 | `NOTES.md` | how it works, measurements, what is next |
 | `docs/first-attempt`, `tools/first-attempt` | the investigation of 13-14 December. Its crash is explained in the notes |
 
-The Vita layer is under the MIT licence, as [Egg of Time](https://github.com/power-pudu/egg-of-time/blob/main/LICENSE.md). It is linked with SDL (zlib licence), vitaShaRK and
+The Vita layer is under the [MIT licence](LICENSE), as [Egg of Time](https://github.com/power-pudu/egg-of-time/blob/main/LICENSE.md). It is linked with SDL (zlib licence), vitaShaRK and
 FFmpeg, sound alone, under the LGPL 2.1 (`scripts/ffmpeg.sh` builds it, from source). *Chrono Trigger* is
 a trademark of Square Enix; this is a fan project with no relation to Square Enix or Nintendo.
