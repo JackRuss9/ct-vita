@@ -41,7 +41,7 @@ set_source_files_properties("${EGG_DIR}/runtime/video.c" PROPERTIES COMPILE_OPTI
 # FFmpeg (scripts/ffmpeg.sh) is compiled with enums as ints, and so must be what reads its structures.
 set_source_files_properties("${EGG_DIR}/runtime/music.c" "${EGG_DIR}/runtime/sound_mod.c" PROPERTIES COMPILE_OPTIONS "-O2;-Wall;-Wno-unused-function;-fno-short-enums;-I${FFMPEG_DIR}/include")
 target_link_directories(ct PRIVATE ${FFMPEG_DIR}/lib)
-target_link_options(ct PRIVATE -Wl,-q -Wl,-z,nocopyreloc -Wl,--wrap=rename)
+target_link_options(ct PRIVATE -Wl,-q -Wl,-z,nocopyreloc -Wl,--wrap=rename -Wl,--no-enum-size-warning)
 target_link_directories(ct PRIVATE ${VITASHARK_DIR}/lib)
 target_link_libraries(ct PRIVATE SDL3::SDL3-static avformat avcodec swresample avutil m
   vitashark SceShaccCgExt SceShaccCg_stub_weak taihen_stub SceKernelDmacMgr_stub SceKernelModulemgr_stub

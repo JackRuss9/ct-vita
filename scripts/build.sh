@@ -52,12 +52,21 @@ if [ ! -f prefix/lib/libswresample.a ]; then
   fetch https://github.com/FFmpeg/FFmpeg.git "$FFMPEG_COMMIT" ffmpeg
   sh "$ROOT/scripts/ffmpeg.sh" ffmpeg ffmpeg-build "$WORK/prefix" > ffmpeg.log 2>&1 || { tail -20 ffmpeg.log >&2; exit 1; }
 fi
-if [ -z "${VITASHARK_DIR:-}" ]; then # the shader compiler's library, from VitaSDK's packages
+if [ -z "${VITASHARK_DIR:-}" ]; then # the shader compiler's library (VitaSDK's own package of it is too old)
   VITASHARK_DIR="$WORK/shark"
-  if [ ! -f shark/lib/libtaihen_stub.a ]; then
+  if [ ! -f shark/lib/libvitashark.a ]; then
     echo "== vitaShaRK"
     mkdir -p shark
-    for p in vitaShaRK SceShaccCgExt taihen; do curl -sSfL "https://github.com/vitasdk/packages/releases/download/master/$p.tar.xz" | tar xJ -C shark; done
+    curl -sSfL https://github.com/vitasdk/packages/releases/download/master/taihen.tar.xz | tar xJ -C shark
+    fetch https://github.com/bythos14/SceShaccCgExt d3c83efceedeca3be863d0c1f19bb145daf1685f shacccgext
+    cmake -S shacccgext -B shacccgext-build -G Ninja -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake" -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_C_FLAGS="-std=gnu17 -I$WORK/shark/include" -DCMAKE_CXX_FLAGS="-I$WORK/shark/include" -DCMAKE_INSTALL_PREFIX="$WORK/shark" > shark.log
+    cmake --build shacccgext-build >> shark.log || { tail -20 shark.log >&2; exit 1; }
+    find shacccgext-build -name libSceShaccCgExt.a -exec cp {} shark/lib/ \;
+    cp shacccgext/include/shacccg_ext.h shark/include/
+    fetch https://github.com/Rinnegatamante/vitaShaRK df24065e65098b2d1ac533760109ad4367573f28 vitashark
+    make -C vitashark CC="arm-vita-eabi-gcc -I$WORK/shark/include" libvitashark.a >> shark.log
+    cp vitashark/source/vitashark.h shark/include/ && cp vitashark/libvitashark.a shark/lib/
   fi
 fi
 if [ ! -f "gen-$REGION/sources.cmake" ]; then

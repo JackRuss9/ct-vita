@@ -237,3 +237,4 @@ the game thread and a drawn one 25 ms more, with the game waiting for it.
 - scripts/build.sh takes any of the three ROMs. The addresses this port adds to overrides.txt are the same in the Japanese game (config/regions/YQUJ).
 - PC: a new game in Spanish with everything of the Steam copy, 8,100 frames, 0 differ, 72% of their pixels the GPU's.
 - Log: "memory ...", what the program uses and what is left, at the start and once the effects and the longest track are in.
+- scripts/build.sh was run from nothing on the European ROM, 50 minutes on two cores. VitaSDK's package of vitaShaRK is too old (no `shark_init_simple`): it is built from source.
