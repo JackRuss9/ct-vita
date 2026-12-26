@@ -263,3 +263,10 @@ the game thread and a drawn one 25 ms more, with the game waiting for it.
 - Each step through the languages read one in and rewrote the text, 2 to 5 s each. It is done once the option has stayed for 0.9 s (`LANGUAGE_WAIT_MS`).
 - Log: "gpu: and pixels" and "a frame's lines left to the CPU, by cause" (the numbers in `gpu_line_plain`).
 - PC, with the Steam copy: a new game with its talks, 10,800 frames, and two of the user's save states, 12,600: 0 differ, 92-96% of the pixels the GPU's, none dropped. A change of language with others passed by on the way (EGG_LANG_TEST): one change, and the old blocks freed.
+
+## 00.27
+
+- 00.26 on the console: 76 stretches of 120 at 55 pictures a second or more, one in the rhythm of one of two outside loads, and languages changed in the game without the stutter.
+- **After two changes of the Steam language, the characters' names were a row of one letter.** Their letters are looked up through a reader (main 0x0207090c) that keeps the place where the file first was. That block waited on the one that replaced it; at the second change this one was replaced too, no buffer held it, and the first was freed with the reader still in it. A block now waits on the newest (`retire`), and is not written over if its bytes match again (`is_retired`).
+- With that alone the old blocks added up: 23 after eight changes, in a heap of 256 KB. What kept them were words of other data that look like a place inside them. Only a reader's start, the block's own first byte, counts now.
+- PC: nine changes between Spanish, French and English before the first talk and during it: the names right, one old block kept.

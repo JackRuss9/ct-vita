@@ -4720,7 +4720,7 @@ index 1991eee..c394a48 100644
      if (t->gain > 0) printf(", levelled %+.1f dB", 20.0 * log10(t->gain));
      if (t->loop_end >= 0) { /* the loop: a seek back to its start lands in its block */
 diff --git a/runtime/steam_text.c b/runtime/steam_text.c
-index 331e736..7a553a3 100644
+index 331e736..c9e4282 100644
 --- a/runtime/steam_text.c
 +++ b/runtime/steam_text.c
 @@ -448,6 +448,13 @@ static void load_fonts(const char *lang) {
@@ -4771,7 +4771,23 @@ index 331e736..7a553a3 100644
      if (!strcmp(lang, applied)) return 0;
      if (!*lang) {
          restore();
-@@ -774,9 +801,17 @@ static int patch_fat(const uint8_t *old_fat, uint32_t size) {
+@@ -737,6 +764,7 @@ static int write_in_place(size_t at, uint32_t ol, const uint8_t *nb, uint32_t nl
+ /* The game's copies of the text files in RAM, as they were served (byte for byte: a copy changed since, or a freed
+  * block reused, no longer matches and is left alone). Those a buffer holds wait to be moved (moving: the text being
+  * read finishes in the old language); the others are written over where they fit. Returns the copies written. */
++static int is_retired(uint32_t ptr);
+ static int patch_ram(const Old *old, const uint8_t *more, uint32_t more_at, uint32_t more_size) {
+     uint32_t fat = le32(rt_rom.data + 0x48);
+     int written = 0;
+@@ -751,6 +779,7 @@ static int patch_ram(const Old *old, const uint8_t *more, uint32_t more_at, uint
+             const uint8_t *nb = old_bytes(&now, rt_rom.more, rt_rom.more_at, rt_rom.more_size);
+             uint32_t nl = now.end - now.start;
+             if (!nb || (nb == ob && nl == ol)) break;
++            if (is_retired(0x02000000u + (uint32_t)at)) break; /* an old block still read: back in its language, its bytes match again */
+             if (copy_holders(0x02000000u + (uint32_t)at, ol)) moving_add((uint32_t)at, ol, i);
+             else written += write_in_place(at, ol, nb, nl);
+             break;
+@@ -774,9 +803,17 @@ static int patch_fat(const uint8_t *old_fat, uint32_t size) {
      return written;
  }
  
@@ -4790,7 +4806,37 @@ index 331e736..7a553a3 100644
      uint32_t fat = le32(rt_rom.data + 0x48);
      Old *old = malloc((size_t)(file_count + 1) * sizeof *old);
      if (!old) return;
-@@ -851,12 +886,46 @@ static void retire(uint32_t ptr, uint32_t to, uint32_t to_len) {
+@@ -833,15 +870,27 @@ static int find_heap_fns(void) {
+ 
+ /* Old blocks of moved copies. The game's text readers keep the start and the place they read at (main 0x0207090c
+  * and others), and a message box waiting for a press goes on from there, so the text being read finishes in the old
+- * language: an old block is freed once the game lets the file go (no buffer holds its new block: a new room, or the
+- * next change of language), or nothing points into it any more. Freed earlier, the game put other text there and
++ * language: an old block is freed once the game lets the file go (no buffer holds its new block, nor the one that
++ * took its place at the next change of language: a new room), or no reader starts in it any more: the start itself,
++ * as other data has any number of words that look like a place in it, and kept for those the blocks added up (23 after
++ * eight changes, in a heap of 256 KB). Freed earlier, the game put other text there and
+  * the box read it from the middle (an empty box, the next line above it). Its first bytes, header included, tell it
+  * is still that block (a save state loaded since: left alone). */
+ #define RETIRED_KEEP 64
+ typedef struct Retired { uint32_t ptr, end, to, to_len; uint8_t head[RETIRED_KEEP]; } Retired;
+ static Retired *retired;
+ 
++static int is_retired(uint32_t ptr) {
++    for (int k = 0; k < retired_count; k++) if (retired[k].ptr == ptr) return 1;
++    return 0;
++}
++
+ static void retire(uint32_t ptr, uint32_t to, uint32_t to_len) {
++    /* Those that waited on this one wait on the new one: the game has not let the file go. The letters of the names are
++     * looked up where the file first was, for as long as the game runs: freed at the second change of language, Crono
++     * was called whatever was put there. */
++    for (int k = 0; k < retired_count; k++) if (retired[k].to == ptr) retired[k].to = to, retired[k].to_len = to_len;
++
+     uint32_t at = ptr - 0x02000000u, size = le32(&rt_main_ram[at - 24]);
+     Retired *r = realloc(retired, (size_t)(retired_count + 1) * sizeof *r);
+     if (!r) return;
+@@ -851,12 +900,46 @@ static void retire(uint32_t ptr, uint32_t to, uint32_t to_len) {
      memcpy(n->head, &rt_main_ram[at - 28], RETIRED_KEEP);
  }
  
@@ -4822,7 +4868,7 @@ index 331e736..7a553a3 100644
 +        for (int k = 0; k < retired_count; k++) {
 +            const Retired *r = &retired[k];
 +            if (w == r->to && at >= 8 && at + 8 <= RT_MAIN_RAM_SIZE && le32(&rt_main_ram[at + 4]) == r->to_len && rt_main_ram[at - 1] == 0x02) seen[k] |= 1;
-+            if (w >= r->ptr - 12 && w < r->end && (a < r->ptr - 28 || a >= r->end)) seen[k] |= 2;
++            if (w == r->ptr && (a < r->ptr - 28 || a >= r->end)) seen[k] |= 2;
 +        }
 +    }
 +    if (at < RT_MAIN_RAM_SIZE) return 0;
@@ -4842,7 +4888,16 @@ index 331e736..7a553a3 100644
      char *state = calloc((size_t)retired_count, 1); /* 0 free it, 1 keep, 2 not that block */
      if (!state) return;
      int scan = 0;
-@@ -994,7 +1063,7 @@ void st_check(void) {
+@@ -871,7 +954,7 @@ static void retired_free(CPU *cpu) {
+         if (w >> 24 != 0x02) continue;
+         for (int k = 0; k < retired_count; k++) {
+             const Retired *r = &retired[k];
+-            if (state[k] == 1 && w >= r->ptr - 12 && w < r->end && (a < r->ptr - 28 || a >= r->end)) state[k] = 3;
++            if (state[k] == 1 && w == r->ptr && (a < r->ptr - 28 || a >= r->end)) state[k] = 3;
+         }
+     }
+     int kept = 0, freed = 0;
+@@ -994,7 +1077,7 @@ void st_check(void) {
          size_t len = 0;
          uint8_t *out = bytes && lens ? msg_build(&m, bytes, lens, &len) : NULL;
          if (out && len == f->size && !memcmp(out, rt_rom.data + f->offset, len)) same++;
