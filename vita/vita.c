@@ -83,6 +83,7 @@ void vita_start(void) {
     sceIoMkdir("ux0:data", 0777);
     sceIoMkdir(VITA_DATA_DIR, 0777);
     sceIoMkdir(VITA_DATA_DIR "mods", 0777);
+    sceIoMkdir(VITA_DATA_DIR "resources", 0777); /* the Steam copy's files */
     sceIoMkdir(VITA_DATA_DIR "mods/cutscenes", 0777);
     options_load();
     /* Without CapUnlocker the fourth core cannot be asked for. */

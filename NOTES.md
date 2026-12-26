@@ -219,3 +219,9 @@ the game thread and a drawn one 25 ms more, with the game waiting for it.
 - The MP4 movies did not play: the player got no memory for its pictures (2.3 MB). SDL takes all the video memory as it starts, and the main memory in one piece refused the way it was asked. SDL now leaves 16 MB (patches/sdl-vitagxm.patch), it is asked for in four ways, each logged, and its pictures are copied by the DMA controller (`sceDmacMemcpy`), as the processor reads video memory very slowly.
 - The LCD (DS) filter was black: its grid, one pixel's worth tiled over the screen, is 65,000 pieces a frame, over the 2 MB SDL has for corners ("POOL OVERFLOW"). The texture holds as many as fit in 256 pixels now.
 - "late in" said what a new room waits for: above all the SDK's search of a file by its path, that asks itself for each entry of each folder. `rt_sdk_find_path` does the same on the folders' table in RAM; `rt_sdk_unpack_overlay`, the overlays' unpacking. `EGG_CHECK_NATIVE`: 0 differ.
+
+## 00.22
+
+- 00.21 on the console: the opening movie played whole, 2,345 pictures of 2,345, its sound waited for 17 ms in all. The player takes 2.3 MB for its pictures and 14 MB for the decoder at 960x544. No file search among the "late in" places any more.
+- The Steam copy's files are looked for in `ux0:data/ct/resources/` first, then loose beside the ROM.
+- SDL leaves 40 MB of video memory, not 16, for its 1080p movies; `tools/steam_movies.py` brings them down to 960x544.

@@ -28,13 +28,13 @@ Saves (`.sav`), save states, settings (`eggoftime.ini`, `controls.ini`, `vita.in
 
 ## Optional files
 
-All of these go in `ux0:data/ct/` and come from your own copies; none is included here.
+They come from your own copies; none is included here. Folders are in `ux0:data/ct/`.
 
 | File | What it does |
 |---|---|
-| `mods/cutscenes/<name>.mp4` | A movie to play instead of the game's (`op_ds`, `m1_ds` ... `m7_ds`, `enosp1_ds`, `enosp2_ds`), with the console's own decoder: H.264 and AAC, 960x544 at best. [`tools/hd_movies.py`](tools/hd_movies.py) makes them, enlarged, from your ROM |
-| `resources.bin` | From the Steam version: its translations, Spanish among them, in System Settings > Language. The one [egg-of-time-vita](https://github.com/HctrRB/egg-of-time-vita)'s tool trims should do too |
-| `001.dat` ... `008.dat` | From the Steam version, beside `resources.bin`: its movies (1080p; not tried on the console) |
+| `mods/cutscenes/<name>.mp4` | A movie to play instead of the game's (`op_ds`, `m1_ds` ... `m7_ds`, `enosp1_ds`, `enosp2_ds`), with the console's own decoder: H.264 and AAC, 960x544 at best. [`tools/hd_movies.py`](tools/hd_movies.py) makes them, enlarged, from your ROM; [`tools/steam_movies.py`](tools/steam_movies.py), from the Steam version's |
+| `resources/resources.bin` | From the Steam version (`steamapps/common/Chrono Trigger`): its translations, Spanish among them, in System Settings > Language. The one [egg-of-time-vita](https://github.com/HctrRB/egg-of-time-vita)'s tool trims should do too |
+| `resources/001.dat` ... `008.dat`, `007-en.dat` | From the Steam version, beside `resources.bin`: its movies as they are, 1080p (not tried on the console) |
 
 ## Controls
 

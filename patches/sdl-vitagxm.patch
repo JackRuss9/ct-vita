@@ -92,14 +92,14 @@ diff -ru a/src/render/vitagxm/SDL_render_vita_gxm.c b/src/render/vitagxm/SDL_ren
      VITA_GXM_RenderData *data = (VITA_GXM_RenderData *)renderer->internal;
 diff -ru a/src/render/vitagxm/SDL_render_vita_gxm_memory.c b/src/render/vitagxm/SDL_render_vita_gxm_memory.c
 --- a/src/render/vitagxm/SDL_render_vita_gxm_memory.c	2026-12-26 08:41:56.303724169 +0100
-+++ b/src/render/vitagxm/SDL_render_vita_gxm_memory.c	2026-12-26 08:41:56.335981754 +0100
++++ b/src/render/vitagxm/SDL_render_vita_gxm_memory.c	2026-12-26 09:44:19.450822191 +0100
 @@ -75,6 +75,10 @@
          info.size = sizeof(SceKernelFreeMemorySizeInfo);
          sceKernelGetFreeMemorySize(&info);
  
-+        /* ct-vita: all but 16 MB, for the video player's pictures */
-+        if (info.size_cdram > 48 * 1024 * 1024) {
-+            info.size_cdram -= 16 * 1024 * 1024;
++        /* ct-vita: all but 40 MB, for the video player's pictures (1080p: 9 MB, and the decoder's own) */
++        if (info.size_cdram > 72 * 1024 * 1024) {
++            info.size_cdram -= 40 * 1024 * 1024;
 +        }
          poolsize = ALIGN(info.size_cdram, 256 * 1024);
          if (poolsize > info.size_cdram) {

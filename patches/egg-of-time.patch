@@ -3813,15 +3813,18 @@ index bbacfc7..13e74c8 100644
      RT_STATE(s, spu_master);
      RT_STATE(s, frac_frames);
 diff --git a/runtime/steam_edges.c b/runtime/steam_edges.c
-index 5e7becd..5e73afc 100644
+index 5e7becd..04aa523 100644
 --- a/runtime/steam_edges.c
 +++ b/runtime/steam_edges.c
-@@ -345,6 +345,10 @@ void se_init(const char *dir) {
+@@ -345,6 +345,13 @@ void se_init(const char *dir) {
      ok = try_copy(own);
  #endif
      if (!ok && dir && *dir) ok = try_copy(dir);
 +#ifdef __vita__
-+    if (!ok) ok = try_copy(rt_data_dir()); /* resources.bin beside the ROM */
++    char own[1100];
++    snprintf(own, sizeof own, "%sresources", rt_data_dir()); /* ux0:data/ct/resources/, or loose beside the ROM */
++    if (!ok) ok = try_copy(own) || try_copy(rt_data_dir());
++    if (!ok) rt_log("Steam version: no resources.bin in %s/ (nothing amiss without one)", own);
 +    env = NULL;
 +#endif
      if (!ok && env) {
