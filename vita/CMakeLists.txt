@@ -9,7 +9,7 @@ include("${VITASDK}/share/vita.cmake" REQUIRED)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_EXTENSIONS ON)
 
-set(CT_VERSION 00.24)
+set(CT_VERSION 00.25)
 set(EGG_DIR "" CACHE PATH "Egg of Time, patched")
 set(VITASHARK_DIR "" CACHE PATH "vitaShaRK's include/ and lib/")
 set(FFMPEG_DIR "" CACHE PATH "FFmpeg's include/ and lib/ (scripts/ffmpeg.sh)")

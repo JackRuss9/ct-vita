@@ -246,3 +246,9 @@ the game thread and a drawn one 25 ms more, with the game waiting for it.
 - A VPK can hold two programs, eboot.bin and other.bin, for the two kinds of ROM: each looks at the ROM's code as it starts, and goes to the other if it is that one's (`vita_right_program`). Both in one program would take 20 MB more of memory.
 - tools/steam: a program that takes from the Steam copy what the port uses. The movies, 960x544, are `resources/NNN.mp4`. The smaller resources.bin gives the same texts, music and sounds (the checks EGG_STEAMTEXT_CHECK and EGG_STEAMMUSIC_CHECK).
 - Memory on the console (00.23): 89 MB in use at the start, 47 MB left outside the heap.
+
+## 00.25
+
+- **Rooms with the Steam version's wider maps ran at 30 pictures a second** on the console: 27 ms a picture against 7 elsewhere. The columns beside the room, some 30% of the picture, were the processor's, a pixel at a time, and mixed the slow way. They are the GPU's now: the Steam map of each BG has a place in the texture of the maps, in the world's columns and rows, drawn a tile at a time as they change (`gpu_steam_tiles`), and the pieces beside the room say so (`gpu_steam_line`). A layer that goes on beside the room as its reflection (the shade in Crono's house) uses the turned BG's place. In Crono's house the GPU has 85-94% of the picture's pixels, from 72.
+- Where the processor still draws them (a text box's lines, layers that slide apart), by tiles (`steam_line_tiles`) and with the fast mixer. EGG_STEAM_TILES=0 is the old way.
+- PC, with the Steam copy: drawing in Crono's house takes 0.47 of what it took. A new game in English, 8,100 frames, and in Spanish, 6,000; the portal, forest and battle, 12,300: 0 differ.
