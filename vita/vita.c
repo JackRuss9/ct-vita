@@ -85,6 +85,8 @@ void vita_start(void) {
     sceIoMkdir(VITA_DATA_DIR "mods", 0777);
     sceIoMkdir(VITA_DATA_DIR "resources", 0777); /* the Steam copy's files */
     sceIoMkdir(VITA_DATA_DIR "mods/cutscenes", 0777);
+    sceIoMkdir(VITA_DATA_DIR "mods/music", 0777);
+    sceIoMkdir(VITA_DATA_DIR "mods/sounds", 0777);
     options_load();
     /* Without CapUnlocker the fourth core cannot be asked for. */
     SceUID self = sceKernelGetThreadId();
@@ -96,7 +98,7 @@ void vita_start(void) {
 
 void vita_thread_setup(const char *what) {
     static const struct { const char *what; int core, priority; } layout[] = {
-        {"game", 0, 100}, {"side", 1, 110}, {"strip 2", 3, 120}, {"sound", 1, 95}, {"keeper", 1, 92}, {"movie sound", 2, 64}, {"draw 1", 1, 105}, {"draw 2", 3, 105}, {"strip 3", 2, 170}, {"display", 2, 110}, {"ticker", 2, 80}, {"audio", 2, 70},
+        {"game", 0, 100}, {"side", 1, 110}, {"strip 2", 3, 120}, {"sound", 1, 95}, {"keeper", 1, 92}, {"movie sound", 2, 64}, {"draw 1", 1, 105}, {"draw 2", 3, 105}, {"strip 3", 2, 170}, {"display", 2, 110}, {"steam music", 2, 115}, {"steam effects", 2, 180}, {"ticker", 2, 80}, {"audio", 2, 70},
     };
     for (size_t i = 0; i < sizeof layout / sizeof *layout; i++) {
         if (strcmp(layout[i].what, what)) continue;
@@ -104,7 +106,7 @@ void vita_thread_setup(const char *what) {
         int priority = layout[i].core == 3 && !core3 ? 170 : layout[i].priority;
         int a = sceKernelChangeThreadCpuAffinityMask(SCE_KERNEL_THREAD_ID_SELF, SCE_KERNEL_CPU_MASK_USER_0 << core);
         int b = sceKernelChangeThreadPriority(SCE_KERNEL_THREAD_ID_SELF, priority);
-        rt_log("thread %s: core %d (%08x) priority %d (%08x)", what, core, (unsigned)a, priority, (unsigned)b);
+        if (strncmp(what, "steam", 5)) rt_log("thread %s: core %d (%08x) priority %d (%08x)", what, core, (unsigned)a, priority, (unsigned)b);
         return;
     }
 }
@@ -119,6 +121,16 @@ int *vita_worker(void) {
         if (!known[i].id && __sync_bool_compare_and_swap(&known[i].id, 0, id)) return &known[i].worker;
     }
     return &zero;
+}
+
+void vita_memory_log(const char *when) {
+    struct mallinfo m = mallinfo();
+    SceKernelFreeMemorySizeInfo left;
+    memset(&left, 0, sizeof left);
+    left.size = sizeof left;
+    sceKernelGetFreeMemorySize(&left);
+    rt_log("memory %s: %u MB in use of %u MB taken, of %u; left for the program: %u MB, video %u, contiguous %u", when, (unsigned)m.uordblks >> 20, (unsigned)m.arena >> 20,
+           _newlib_heap_size_user >> 20, (unsigned)left.size_user >> 20, (unsigned)left.size_cdram >> 20, (unsigned)left.size_phycont >> 20);
 }
 
 int vita_strip_threads(void) { return vita_opt.threads; }
@@ -187,7 +199,9 @@ int vita_find_rom(char *out, size_t n) {
     return found;
 }
 
-void *vita_read_file(const char *path, size_t *size) {
+/* rom: a DS ROM, of which only the part in use is read (its header's word at 0x80, and the download play signature after
+ * it): the rest, to a size the chips are made in, is 0xFF, as what lies past the end is for the game (card.c). */
+void *vita_read_file(const char *path, size_t *size, int rom) {
     SceUID f = sceIoOpen(path, SCE_O_RDONLY, 0);
     if (f < 0) {
         rt_log("cannot open %s (%08x)", path, (unsigned)f);
@@ -195,6 +209,12 @@ void *vita_read_file(const char *path, size_t *size) {
     }
     SceOff len = sceIoLseek(f, 0, SCE_SEEK_END);
     sceIoLseek(f, 0, SCE_SEEK_SET);
+    if (rom && len > 0x200) {
+        uint32_t used_part = 0;
+        sceIoLseek(f, 0x80, SCE_SEEK_SET);
+        if (sceIoRead(f, &used_part, 4) == 4 && used_part > 0x8000 && (SceOff)used_part + 0x88 < len) len = (SceOff)((used_part + 0x88 + 0x1FF) & ~0x1FFu);
+        sceIoLseek(f, 0, SCE_SEEK_SET);
+    }
     uint8_t *data = len > 0 ? memalign(64, (size_t)len) : NULL;
     uint64_t t0 = sceKernelGetProcessTimeWide();
     size_t at = 0;
@@ -259,10 +279,7 @@ void vita_log_flush(void) {
 }
 
 /* vita-elf-create puts 3.7 KB of its own between the code's end and the data's page, and fails ("segment 1 overlaps") when
- * the code happens to end too near it: 2 KB more here, or none (VITA_GAP 0), moves it. */
-#ifndef VITA_GAP
-#define VITA_GAP 2048
-#endif
+ * the code happens to end too near it: some more here moves it (scripts/build.sh tries). */
 #if VITA_GAP
 __attribute__((used)) const char vita_gap[VITA_GAP] = {1};
 #endif

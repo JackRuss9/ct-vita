@@ -225,3 +225,15 @@ the game thread and a drawn one 25 ms more, with the game waiting for it.
 - 00.21 on the console: the opening movie played whole, 2,345 pictures of 2,345, its sound waited for 17 ms in all. The player takes 2.3 MB for its pictures and 14 MB for the decoder at 960x544. No file search among the "late in" places any more.
 - The Steam copy's files are looked for in `ux0:data/ct/resources/` first, then loose beside the ROM.
 - SDL leaves 40 MB of video memory, not 16, for its 1080p movies; `tools/steam_movies.py` brings them down to 960x544.
+
+## 00.23
+
+- All of the Steam version's files are used. Its music and sounds need FFmpeg, built for the Vita with sound alone (scripts/ffmpeg.sh). The compiler makes an enum as narrow as it can, and FFmpeg writes ints into its options that are enums: it, and the two files that read its structures, are compiled with `-fno-short-enums`.
+- An effect's file is opened on the thread that mixes, not the driver's: 0.25 ms on a PC. The 417 effects stay in memory (33 MB), and up to three tracks (24 MB with the one being unpacked, 30 for the longest). Measuring how loud the DS plays each effect takes a console a minute or more: kept in resources/levels.dat.
+- Rooms with the Steam version's wider maps are the GPU's as well: only the columns past the room's own are the processor's (`gpu_edge`).
+- In Spanish, everything was drawn by one thread, and without fonts on the console some lines would have stayed in English: the letters the DS lacks were made from TrueType fonts, as HD art, which neither the GPU nor the bands draw. The European ROM has every accented letter; what is missing for the European languages is a dozen signs (`…`, `;`), drawn now in the game's style (`signs`, gfx_font.c).
+- The ROM is read as far as it is used, 84 MB of 128. The rest is 0xFF.
+- The European and the American game are the same program but for the order of 18 of the console's system calls at its start: one's code plays the other's ROM (`stub_here`, rt_dispatch.c). Tried with a ROM made from the European one with the American order; there was no American dump to try. "rom: ... functions differ" in the log says whether it is so (2 always do: they are changed as the game runs).
+- scripts/build.sh takes any of the three ROMs. The addresses this port adds to overrides.txt are the same in the Japanese game (config/regions/YQUJ).
+- PC: a new game in Spanish with everything of the Steam copy, 8,100 frames, 0 differ, 72% of their pixels the GPU's.
+- Log: "memory ...", what the program uses and what is left, at the start and once the effects and the longest track are in.

@@ -13,7 +13,8 @@ int vita_strip_threads(void);                  /* threads the renderer may use, 
 void vita_sleep_ns(uint64_t ns);
 
 int vita_find_rom(char *out, size_t n);        /* the .nds in the data folder; 0 if none */
-void *vita_read_file(const char *path, size_t *size);
+void *vita_read_file(const char *path, size_t *size, int rom);
+void vita_memory_log(const char *when);
 
 /* The kernel refuses system calls made with the stack pointer outside the calling thread's own stack (it ends the
  * program as a stack overflow), so the game threads' coroutines live inside the stack of the thread that runs them. */

@@ -1,7 +1,16 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 21b69c5..adb034b 100644
+index 21b69c5..3428e99 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
+@@ -53,7 +53,7 @@ if(EGG_MEDIA AND ANDROID) # android/build_ffmpeg.sh's, a folder per ABI (build_a
+     foreach(lib avformat avcodec avutil swscale swresample)
+         list(APPEND FFMPEG_LIBRARIES ${FFMPEG_ANDROID}/lib/lib${lib}.so)
+     endforeach()
+-elseif(EGG_MEDIA)
++elseif(EGG_MEDIA OR EGG_SOUND_MEDIA)
+     find_path(FFMPEG_INCLUDE_DIR libavcodec/avcodec.h REQUIRED)
+     foreach(lib avformat avcodec avutil swscale swresample)
+         find_library(FFMPEG_${lib}_LIBRARY ${lib} REQUIRED)
 @@ -114,6 +114,7 @@ set(RUNTIME_SOURCES
      runtime/display.c
      runtime/game_build.c
@@ -10,17 +19,29 @@ index 21b69c5..adb034b 100644
      runtime/gfx_font.c
      runtime/gfx_mod.c
      runtime/minimap.c
-@@ -176,7 +177,7 @@ set(RUNTIME_SOURCES
+@@ -175,8 +176,10 @@ set(RUNTIME_SOURCES
+     runtime/movie_theater.c)
  if(EGG_MEDIA)
      list(APPEND RUNTIME_SOURCES runtime/movie.c runtime/music.c runtime/sound_mod.c)
++elseif(EGG_SOUND_MEDIA) # as the Vita has it: music and sound mods with FFmpeg, the movies by the console
++    list(APPEND RUNTIME_SOURCES runtime/music.c runtime/sound_mod.c runtime/movie_hw.c)
  else()
 -    list(APPEND RUNTIME_SOURCES runtime/media_stubs.c)
 +    list(APPEND RUNTIME_SOURCES runtime/media_stubs.c runtime/movie_hw.c)
  endif()
  if(EGG_RETROACHIEVEMENTS)
      list(APPEND RUNTIME_SOURCES runtime/cheevos.c)
+@@ -292,7 +295,7 @@ if(WIN32)
+     target_sources(eggoftime PRIVATE res/icon.rc)
+ endif()
+ target_compile_options(eggoftime PRIVATE -Wall -Wextra -fwrapv $<$<BOOL:${EGG_RUNTIME_ONLY}>:-Werror>)
+-if(EGG_MEDIA)
++if(EGG_MEDIA OR EGG_SOUND_MEDIA)
+     target_include_directories(eggoftime PRIVATE ${FFMPEG_INCLUDE_DIR})
+     target_compile_definitions(eggoftime PRIVATE EGG_MEDIA)
+ endif()
 diff --git a/runtime/boot.c b/runtime/boot.c
-index 46a951c..3bfbe25 100644
+index 46a951c..bf2f8f6 100644
 --- a/runtime/boot.c
 +++ b/runtime/boot.c
 @@ -6,6 +6,9 @@
@@ -38,7 +59,7 @@ index 46a951c..3bfbe25 100644
  /* Through SDL's IO: on Android the file picker gives a content:// URI, which fopen cannot open. */
  int rt_load_rom(const char *path) {
 +#ifdef __vita__
-+    rt_rom.data = vita_read_file(path, &rt_rom.size);
++    rt_rom.data = vita_read_file(path, &rt_rom.size, 1);
 +    if (!rt_rom.data || rt_rom.size < 0x200) return 0;
 +#else
      SDL_IOStream *f = SDL_IOFromFile(path, "rb");
@@ -178,8 +199,19 @@ index c9be6f4..1dd0a60 100644
  }
  
  /* ---- coprocessor 15 ---- */
+diff --git a/runtime/dispatch.h b/runtime/dispatch.h
+index 5b0818b..0ec4d7c 100644
+--- a/runtime/dispatch.h
++++ b/runtime/dispatch.h
+@@ -57,5 +57,6 @@ void rt_call_wrapped(CPU *cpu, const char *module, uint32_t addr);
+ 
+ /* 1 if overlay `id`'s code is in RAM now. */
+ int rt_overlay_resident(int id);
++void rt_region_check(void); /* logs whether the ROM's code is the one the game library was made from */
+ /* Calls the recompiled code at addr (Thumb bit ignored); returns 0 if there is none. */
+ int rt_dispatch(CPU *cpu, uint32_t addr);
 diff --git a/runtime/display.c b/runtime/display.c
-index 9372515..707ed1a 100644
+index 9372515..9238062 100644
 --- a/runtime/display.c
 +++ b/runtime/display.c
 @@ -58,6 +58,10 @@
@@ -454,6 +486,24 @@ index 9372515..707ed1a 100644
  #ifdef __ANDROID__
      case SET_DISCORD: return 0; /* no Discord app pipe to reach */
      case SET_WINDOW: return 0; /* always full screen (apply_window_mode) */
+@@ -1800,7 +1907,7 @@ int display_setting_shown(int id) {
+ #ifndef _WIN32
+     case SET_STEAM_ACHIEVEMENTS: return 0; /* through the copy's Windows DLL (steam_presence.c) */
+ #endif
+-#ifndef EGG_MEDIA
++#if !defined EGG_MEDIA && !defined __vita__
+     case SET_STEAM_MOVIES:
+     case SET_STEAM_MUSIC:
+     case SET_STEAM_SOUNDS: return 0; /* played by FFmpeg, not in this build */
+@@ -1809,7 +1916,7 @@ int display_setting_shown(int id) {
+ #ifdef _WIN32
+     case SET_STEAM_ACHIEVEMENTS:
+ #endif
+-#ifdef EGG_MEDIA
++#if defined EGG_MEDIA || defined __vita__
+     case SET_STEAM_MOVIES:
+     case SET_STEAM_MUSIC:
+     case SET_STEAM_SOUNDS:
 @@ -1864,6 +1971,9 @@ const char *display_setting_label(int id, int v) {
      }
      if (id == SET_ZOOM && v == 3 && camera_smoothing()) return "80%"; /* the guard rows take 8 of its 248 (zoom_view) */
@@ -527,6 +577,117 @@ index dc6bf69..87dafbd 100644
              fprintf(stderr, "%s\n", msg);
              SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Egg of Time", msg, NULL);
          }
+diff --git a/runtime/gfx_font.c b/runtime/gfx_font.c
+index 5dd7f2e..0990957 100644
+--- a/runtime/gfx_font.c
++++ b/runtime/gfx_font.c
+@@ -98,6 +98,7 @@ static Face faces[FACES];
+ static int face_count;
+ static SDL_AtomicInt extras_on;
+ static SDL_AtomicInt view_scale;
++int gfxfont_sharp = 1; /* the extra letters in HD; 0: in the DS's pixels, as the font's own, and the frames stay plain */
+ 
+ static Font *font_for(const char *path) {
+     for (int i = 0; i < font_count; i++) {
+@@ -215,6 +216,46 @@ static int extra_number(uint32_t c) {
+ 
+ static Glyph *extra_glyph(Font *f, int i);
+ 
++/* The signs the Steam version's European languages use and the DS's fonts lack, drawn as those (gfxfont_sharp 0, or no
++ * TrueType font has them): the letter's pixels from `row` down, their shadow added as in ttf_glyph. */
++typedef struct Sign { uint16_t c; uint8_t big_row, small_row, w; const char *big, *small; } Sign;
++static const Sign signs[] = {
++    {';', 3, 3, 2, " #/ #// #/ #/#", " #// #/#"},
++    {0x2026, 6, 6, 5, "# # #/# # #", "# # #"},
++    {0x2190, 3, 3, 5, "  #/ ##/#####/ ##/  #", " #/#####/ #"},
++    {0x00B0, 1, 1, 3, " #/# #/ #", " #/# #/ #"},
++    {0x00B1, 3, 2, 3, " #/###/ #//###", " #/###/ #/###"},
++    {0x00B3, 1, 1, 2, "##/ #/##/ #/##", "##/ #/##"},
++    {0x2013, 5, 4, 5, "#####", "#####"},
++    {'#', 2, 2, 5, " # #/#####/ # #/#####/ # #", " # #/#####/ # #/#####/ # #"},
++    {0x2018, 1, 1, 2, " #/#/#", " #/#"},
++    {0x2019, 1, 1, 2, " #/ #/#", " #/#"},
++    {0x201A, 6, 6, 2, " #/ #/#", " #/#"},
++    {0x201C, 1, 1, 5, " #  #/#  #/#  #", " #  #/#  #"},
++    {0x201D, 1, 1, 5, " #  #/ #  #/#  #", " #  #/#  #"},
++    {0x201E, 6, 6, 5, " #  #/ #  #/#  #", " #  #/#  #"},
++};
++static const Sign *sign_for(uint32_t c) {
++    for (size_t i = 0; i < SDL_arraysize(signs); i++) if (signs[i].c == c) return &signs[i];
++    return NULL;
++}
++
++static void sign_glyph(const Font *f, const Sign *s, Glyph *gl) {
++    const char *art = f->small ? s->small : s->big;
++    int row = f->small ? s->small_row : s->big_row;
++    for (int i = 0, x = -1, y = row; art[i]; i++) {
++        if (art[i] == '/') x = -1, y++;
++        else x++;
++        if (art[i] != '#' || y >= f->height) continue;
++        gl->native[y][x] = 1;
++        for (int k = 1; k < 4; k++) {
++            int u = x + (k & 1), v = y + (k >> 1);
++            if (v < f->height && !gl->native[v][u]) gl->native[v][u] = 3;
++        }
++    }
++    gl->adv = s->w + 1;
++}
++
+ /* Font f's extra letter for glyph number g (>= GFXFONT_EXTRA); NULL when this session has none. */
+ static Glyph *extra_for(Font *f, int g) {
+     uint32_t c = g >= 0xE000 && g <= 0xEFFF ? (uint32_t)(g - 0xE000) : (uint32_t)g;
+@@ -228,7 +269,7 @@ int gfxfont_extra(int small, uint32_t c) {
+     if (!f || g < 0) return -1;
+     if (!f->extra_of && !(f->extra_of = calloc(0x10000, sizeof *f->extra_of))) return -1;
+     if (f->extra_of[c]) return g;
+-    int have = f->ttf && stbtt_FindGlyphIndex(&f->info, (int)c);
++    int have = sign_for(c) || (f->ttf && stbtt_FindGlyphIndex(&f->info, (int)c));
+     for (int k = 0; !have && k < face_count; k++) have = stbtt_FindGlyphIndex(&faces[k].info, (int)c) != 0;
+     if (!have || f->extra_count == 0xFFFF) return -1;
+     if (f->extra_count == f->extra_cap) {
+@@ -265,7 +306,7 @@ int gfxfont_extras(void) { return SDL_GetAtomicInt(&extras_on); }
+ 
+ int gfxfont_hd_scale(void) {
+     int s = 0;
+-    for (int i = 0; i < font_count; i++) s = SDL_max(s, fonts[i].ttf || fonts[i].extra_count ? TTF_SCALE_MAX : fonts[i].png_scale);
++    for (int i = 0; i < font_count; i++) s = SDL_max(s, fonts[i].ttf || (fonts[i].extra_count && gfxfont_sharp) ? TTF_SCALE_MAX : fonts[i].png_scale);
+     return s;
+ }
+ 
+@@ -292,7 +333,7 @@ static float letter_px(const Font *f) {
+ 
+ /* The scale a font's HD glyphs are drawn at (0: none). */
+ static int font_scale(const Font *f) {
+-    if (f->ttf || f->extra_count) {
++    if (f->ttf || (f->extra_count && gfxfont_sharp)) {
+         int s = SDL_GetAtomicInt(&view_scale);
+         return s ? SDL_min(s, TTF_SCALE_MAX) : 2;
+     }
+@@ -374,6 +415,12 @@ static Glyph *extra_glyph(Font *f, int i) {
+     gl->hd = scale > 1 ? calloc((size_t)w, (size_t)h * scale) : NULL;
+     memset(gl->native, 0, sizeof gl->native);
+     gl->adv = 0;
++    const Sign *sign = gl->hd && info ? NULL : sign_for(f->extra[i]);
++    if (sign) {
++        free(gl->hd), gl->hd = NULL;
++        sign_glyph(f, sign, gl);
++        return gl;
++    }
+     if (!info) return gl;
+     uint8_t px[GLYPH_W * HEIGHT_MAX];
+     gl->adv = ttf_glyph(f, info, ascent, descent, gi, 1, px);
+diff --git a/runtime/gfx_font.h b/runtime/gfx_font.h
+index 44b9d16..d418975 100644
+--- a/runtime/gfx_font.h
++++ b/runtime/gfx_font.h
+@@ -34,6 +34,7 @@ int gfxfont_extras(void);
+ int gfxfont_has_ttf(int small);
+ /* The scale HD letters are drawn at (0: none). Any thread. */
+ int gfxfont_hd_scale(void);
++extern int gfxfont_sharp; /* 0: extra letters in the DS's pixels only (no HD frames for them) */
+ /* The scale the screens are drawn at now: TrueType letters are drawn for it. Host thread. */
+ void gfxfont_view_scale(int scale);
+ 
 diff --git a/runtime/gpu_check.c b/runtime/gpu_check.c
 new file mode 100644
 index 0000000..1b5f457
@@ -683,10 +844,10 @@ index 0000000..1b5f457
 +#endif
 diff --git a/runtime/gpu_lines.h b/runtime/gpu_lines.h
 new file mode 100644
-index 0000000..4011f36
+index 0000000..3881637
 --- /dev/null
 +++ b/runtime/gpu_lines.h
-@@ -0,0 +1,445 @@
+@@ -0,0 +1,469 @@
 +/* The top screen drawn by the GPU (included by video.c, after mix_fast.h).
 + *
 + * The threads that draw a frame beside the game (bands_start) no longer fetch its BGs' pixels nor mix them: they say,
@@ -975,9 +1136,13 @@ index 0000000..4011f36
 +    gpu_set->flat[e->lane - 2] = 1;
 +}
 +
++/* Beside the room, the Steam version's maps (steam_line): the columns before [0] and from [1] on are the CPU's, 0 and the
++ * line's width where there are none. */
++static int gpu_edge[LANES][2];
++
 +/* Whether nothing but the BGs' own columns (bg_text_steps with BG_COLS) makes this line's layers: 1. */
 +static int gpu_line_plain(const Engine *e, int y, uint32_t dispcnt, const int *enabled) {
-+    int m = e->margin;
++    int m = e->margin, edge0 = 0, edge1 = SCREEN_W + 2 * m;
 +    if (hd_on || e->rows || e->party || e->sliding || e->clouds || e->still_bgs || e->sel_shift || e->ring || e->rays || e->radial_bgs || e->radial_kept ||
 +        e->zoom_bgs || e->omen || e->screen_bgs || e->edge_bgs || e->bars || e->track_top || e->short_rows || e->free_bgs || e->band_rows) return 0;
 +    if (((dispcnt >> 16) & 3) != 1 || (dispcnt & 0x80) || (dispcnt & 0x108) == 0x108) return 0;
@@ -997,10 +1162,16 @@ index 0000000..4011f36
 +        if ((e->solid_bgs >> bg & 1) && (cnt & 0x4000)) return 0;
 +        if ((e->mirror_bg | e->overlay_bgs | (e->repeat_bgs & ~e->wide_bgs)) >> bg & 1) return 0;
 +        if (wins && !(reg16(e, 0x4A) >> bg & 1) && (in >> bg & 1)) return 0; /* fill_bg */
-+        int ox, oy;
-+        if (bg && ws_steam_bg(bg, &ox, &oy)) return 0;
++        int ox, oy, room0, room1;
++        if (bg && (cnt & 0xC080) == 0x4000 && ws_steam_bg(bg, &ox, &oy)) { /* the room's own columns are the GPU's (gpu_edges) */
++            if (ws_layers_apart() || ws_layer1_fixed() || ws_map_zoomed()) return 0;
++            se_room_columns(&room0, &room1);
++            edge0 = SDL_max(edge0, room0 - ox + m), edge1 = SDL_min(edge1, room1 - ox + m);
++        }
 +    }
 +    (void)y;
++    if (edge0 >= edge1) return 0;
++    gpu_edge[e->lane][0] = edge0, gpu_edge[e->lane][1] = edge1;
 +    return 1;
 +}
 +
@@ -1015,14 +1186,27 @@ index 0000000..4011f36
 +    if (gpu_flat_bg[e->lane] >= 0) gpu_flat_colors(e, bgline[gpu_flat_bg[e->lane]], x0, x1);
 +}
 +
++/* Those columns' BGs, and as many of the room's beside them, which the edges may mirror (extend_into_edges). 0: none. */
++static int gpu_edges(const Engine *e, const BgBatch *q, uint16_t bgline[4][VIDEO_LINE_MAX]) {
++    const int width = SCREEN_W + 2 * e->margin, a = gpu_edge[e->lane][0], b = gpu_edge[e->lane][1];
++    if (a <= 0 && b >= width) return 0;
++    for (int bg = 0; bg < 4; bg++) memset(bgline[bg], 0, (size_t)width * 2);
++    const int to = a > 0 ? SDL_min(2 * a + 8, width) : 0, from = b < width ? SDL_max(2 * b - width - 8, to) : width;
++    if (to > 0) gpu_fetch(e, q, bgline, 0, to);
++    if (from < width) gpu_fetch(e, q, bgline, from, width);
++    return 1;
++}
++
 +/* mix_strip for a line the GPU draws. */
 +static void gpu_mix(const MixCtx *c, const BgBatch *q, uint16_t bgline[4][VIDEO_LINE_MAX]) {
 +    const Engine *e = c->e;
 +    MixAcc *acc = &c->acc[0];
 +    const ObjLine *o = c->o;
 +    const int m = c->m, y = c->y, x0 = e->draw_x0 + m, x1 = e->draw_x1 + m, windows = c->win0 || c->win1 || c->winobj, v = e->view_x;
-+    int cut[40], n = 0;
++    int cut[44], n = 0;
 +#define CUT(col) (cut[n++] = SDL_clamp((col) + m, x0, x1))
++    const int edge0 = gpu_edge[e->lane][0], edge1 = gpu_edge[e->lane][1];
++    CUT(edge0 - m), CUT(edge1 - m);
 +    CUT(0), CUT(SIDE_COLS), CUT(SCREEN_W - SIDE_COLS), CUT(SCREEN_W);
 +    if (v) CUT(-v), CUT(SIDE_COLS - v), CUT(SCREEN_W - SIDE_COLS - v), CUT(SCREEN_W - v);
 +    if (e->room_clip) CUT(e->room_x0), CUT(e->room_x1);
@@ -1074,7 +1258,8 @@ index 0000000..4011f36
 +            else g.ctl = c->winout & 0x3F, g.winobj = c->winobj != 0, g.ctl_in = (c->winout >> 8) & 0x3F;
 +        }
 +        int sides = !side && !c->margin_kept ? (side_col(sx) || side_col(vx)) | side_col(sx) << 1 : 0;
-+        int can = !(off && c->margin_kept && !c->box);
++        const int edges = a < edge0 || a >= edge1;
++        int can = !edges && !(off && c->margin_kept && !c->box);
 +        if (beyond) can = can && !sides && !e->repeat_bgs && !c->own_bgs;
 +        else can = can && !(off && c->backdrop != e->open_backdrop);
 +        uint32_t ctl_any = g.ctl | (g.winobj ? g.ctl_in : 0);
@@ -1122,7 +1307,7 @@ index 0000000..4011f36
 +            gpu_add_quad(e, y, &p);
 +            if (cpu_from >= 0) gpu_add_rect(e, y, cpu_from, a, gpu_set->fade), cpu_from = -1;
 +        } else {
-+            gpu_fetch(e, q, bgline, a, b);
++            if (!edges) gpu_fetch(e, q, bgline, a, b);
 +            int done = 0;
 +            if (can && b - a >= 8 && !odd && !beyond) done = mix_segment(c, acc, &g, a, b, sides);
 +            if (!done) mix_slow((void *)(uintptr_t)c, 0, 0, a, b);
@@ -1316,10 +1501,18 @@ index 3e183f6..cb8ff1e 100644
          for (int i = 0; i < npolys; i++) if (polys[i].translucent == pass) draw_poly(&polys[i], layers[back]);
      }
 diff --git a/runtime/main.c b/runtime/main.c
-index d33d22b..307bdaa 100644
+index d33d22b..8a652e8 100644
 --- a/runtime/main.c
 +++ b/runtime/main.c
-@@ -26,6 +26,8 @@
+@@ -19,6 +19,7 @@
+ #include "controls.h"
+ #include "android_files.h"
+ #include "display.h"
++#include "gfx_font.h"
+ #include "game_build.h"
+ #include "movie.h"
+ #include "local_achievements.h"
+@@ -26,6 +27,8 @@
  #include "gfx_mod.h"
  #include "resume.h"
  #include "rt.h"
@@ -1328,7 +1521,7 @@ index d33d22b..307bdaa 100644
  #include "strips.h"
  #include "single_screen.h"
  #include "sound.h"
-@@ -36,9 +38,18 @@
+@@ -36,9 +39,18 @@
  #include "touch_menu.h"
  #include "ui_text.h"
  #include "video.h"
@@ -1347,7 +1540,7 @@ index d33d22b..307bdaa 100644
  static SDL_AtomicInt game_finished;
  
  void rt_log(const char *fmt, ...) {
-@@ -102,6 +113,11 @@ static void find_dirs(void) {
+@@ -102,6 +114,11 @@ static void find_dirs(void) {
      }
      SDL_free(text);
  }
@@ -1359,7 +1552,7 @@ index d33d22b..307bdaa 100644
  #else
  static void find_dirs(void) {
      const char *base = SDL_GetBasePath();
-@@ -145,19 +161,33 @@ static void *default_log_userdata;
+@@ -145,19 +162,33 @@ static void *default_log_userdata;
  
  static void SDLCALL log_output(void *userdata, int category, SDL_LogPriority priority, const char *message) {
      (void)userdata;
@@ -1393,7 +1586,7 @@ index d33d22b..307bdaa 100644
      snprintf(path, sizeof path, "%seggoftime.log", rt_data_dir());
      log_file = fopen(path, "w");
      if (log_file) {
-@@ -214,6 +244,9 @@ _Noreturn void rt_fatal(CPU *cpu, const char *fmt, ...) {
+@@ -214,6 +245,9 @@ _Noreturn void rt_fatal(CPU *cpu, const char *fmt, ...) {
          f = fopen(path, "wb");
          if (f) { fwrite(rt_itcm, 1, RT_ITCM_SIZE, f); fclose(f); }
      }
@@ -1403,7 +1596,7 @@ index d33d22b..307bdaa 100644
      fflush(stderr);
      exit(1);
  }
-@@ -261,6 +294,10 @@ static void keep_on_fast_cores(void) {
+@@ -261,6 +295,10 @@ static void keep_on_fast_cores(void) {
  
  static int SDLCALL game_thread(void *arg) {
      (void)arg;
@@ -1414,7 +1607,7 @@ index d33d22b..307bdaa 100644
      keep_on_fast_cores();
      rt_threads_run(rt_boot);
      SDL_SetAtomicInt(&game_finished, 1);
-@@ -476,8 +513,22 @@ static SDL_Gamepad *first_gamepad(void) {
+@@ -476,8 +514,22 @@ static SDL_Gamepad *first_gamepad(void) {
      return pad;
  }
  
@@ -1437,7 +1630,7 @@ index d33d22b..307bdaa 100644
  #ifdef __ANDROID__
      /* Landscape, either way up (the manifest's sensorLandscape): SDL otherwise lets a resizable window turn to
       * portrait. Portrait comes as a layout of its own (later). */
-@@ -485,6 +536,9 @@ int main(int argc, char **argv) {
+@@ -485,6 +537,9 @@ int main(int argc, char **argv) {
  #endif
      /* Wayland and X11 match the window to eggoftime.desktop by this name, for its icon in the taskbar. */
      SDL_SetHint(SDL_HINT_APP_ID, "eggoftime");
@@ -1447,7 +1640,7 @@ index d33d22b..307bdaa 100644
      if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMEPAD)) {
          SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "SDL_Init: %s", SDL_GetError());
          return 1;
-@@ -503,9 +557,20 @@ int main(int argc, char **argv) {
+@@ -503,9 +558,25 @@ int main(int argc, char **argv) {
      cheevos_init(); /* RetroAchievements: logs in with the saved login */
      la_init(ra_active); /* Egg of Time's own achievements, while RetroAchievements is logged out */
      if (display_setting_get(SET_MODS)) gfxmod_load(); /* graphics mods: into the ROM in memory, and HD art */
@@ -1458,17 +1651,22 @@ index d33d22b..307bdaa 100644
 +#ifndef __vita__
 +    { extern int spu_beside; spu_beside = getenv("EGG_SOUND_BESIDE") != NULL; } /* the Vita's sound thread, for tests */
 +#endif
++#ifdef __vita__
++    gfxfont_sharp = 0; /* as HD art, letters would keep the frames from the GPU */
++#endif
      st_init(); /* the Steam translation, when chosen: the game's text files rebuilt in the ROM in memory */
      spu_open_output();
 +#ifdef __vita__
 +    if (rt_paced && vita_opt.keep_sound) snd_keep_start();
++    vita_memory_log("at the start");
 +#else
++    if (getenv("EGG_PLAIN_TEXT")) gfxfont_sharp = 0;
 +    if (rt_paced && getenv("EGG_KEEP_SOUND")) snd_keep_start();
 +#endif
      /* A resume state: ask the player first (not when a test loads its own state) */
      resume_init();
      if (!getenv("EGG_LOAD_STATE") && !resume_offer(auto_keys)) return 1;
-@@ -514,7 +579,7 @@ int main(int argc, char **argv) {
+@@ -514,7 +585,7 @@ int main(int argc, char **argv) {
      SDL_PropertiesID props = SDL_CreateProperties();
      SDL_SetPointerProperty(props, SDL_PROP_THREAD_CREATE_ENTRY_FUNCTION_POINTER, (void *)game_thread);
      SDL_SetStringProperty(props, SDL_PROP_THREAD_CREATE_NAME_STRING, "arm9");
@@ -1477,7 +1675,7 @@ index d33d22b..307bdaa 100644
      SDL_Thread *t = SDL_CreateThreadWithProperties(props);
      SDL_DestroyProperties(props);
      if (!t) {
-@@ -554,7 +619,8 @@ int main(int argc, char **argv) {
+@@ -554,7 +625,8 @@ int main(int argc, char **argv) {
      Beat frame_beat = {0}, present_beat = {0};
      uint64_t present_period = SDL_NS_PER_SECOND / 60, presented_t = 0;
      /* EGG_LOG_FPS=1: log window frames and game frames (VBlanks) per second. */
@@ -1487,7 +1685,7 @@ index d33d22b..307bdaa 100644
      Uint64 fps_at = SDL_GetTicks() + 1000, game_frames = rt_frame_count, drawn_from = 0; /* drawn: frames not skipped */
      /* Holding Exit game's key or button for EXIT_HOLD_MS quits. The message waits, as that button can also be pressed
       * (the gamepad's SELECT). */
-@@ -657,6 +723,25 @@ int main(int argc, char **argv) {
+@@ -657,6 +729,25 @@ int main(int argc, char **argv) {
              }
          }
          uint32_t autok = auto_keys(SDL_GetTicks());
@@ -1513,7 +1711,7 @@ index d33d22b..307bdaa 100644
          uint32_t pad_act = vpad_actions(); /* the virtual pad's extra buttons: as F5, F7, F1, fast forward */
          if (pad_act & ~pad_prev & VPAD_SAVE) rt_state_request = RT_STATE_SAVE;
          if (pad_act & ~pad_prev & VPAD_LOAD) sysmenu_ask_load(); /* asked first, Yes or No (a thumb may land on it) */
-@@ -668,7 +753,7 @@ int main(int argc, char **argv) {
+@@ -668,7 +759,7 @@ int main(int argc, char **argv) {
              rt_state_request = RT_STATE_LOAD;
          }
          if (autok & ~auto_prev & AUTO_REBOOT) rt_state_request = RT_STATE_REBOOT;
@@ -1522,7 +1720,7 @@ index d33d22b..307bdaa 100644
          if (autok & ~auto_prev & AUTO_LAYOUT) display_key(SDL_SCANCODE_F2);
          if (autok & ~auto_prev & AUTO_SWAP) display_key(SDL_SCANCODE_F3);
          if (autok & ~auto_prev & AUTO_FILTER) display_key(SDL_SCANCODE_F4);
-@@ -921,6 +1006,8 @@ int main(int argc, char **argv) {
+@@ -921,6 +1012,8 @@ int main(int argc, char **argv) {
                  rep_prev = in_keys;
              }
          }
@@ -1531,7 +1729,7 @@ index d33d22b..307bdaa 100644
          static uint32_t menu_keys_prev;
          static int was_capturing; /* a key bound in Controls (this frame's or the last's) is not a section step */
          int capturing = controls_capturing();
-@@ -943,8 +1030,10 @@ int main(int argc, char **argv) {
+@@ -943,8 +1036,10 @@ int main(int argc, char **argv) {
              shown_serial = serial;
              shown_t = frame_t;
              frame_t = beat(&frame_beat, frame_t, game_period);
@@ -1542,7 +1740,7 @@ index d33d22b..307bdaa 100644
              if (cam_cut || !display_camera_smoothing()) {
                  glide_x = glide_y = (Glide){0};
              } else {
-@@ -963,16 +1052,44 @@ int main(int argc, char **argv) {
+@@ -963,16 +1058,44 @@ int main(int argc, char **argv) {
          float lag_x = display_camera_smoothing() ? glide_lag(&glide_x, now_ns) : 0;
          float lag_y = display_camera_smoothing() ? glide_lag(&glide_y, now_ns) : 0;
          if (sysmenu_is_open()) new_frame = 1; /* the layer over the game redrawn (display.c) */
@@ -1588,7 +1786,7 @@ index d33d22b..307bdaa 100644
          }
          /* Framerate: pace the window's frames (the game runs on its own clock). */
          uint64_t frame_ns = display_frame_ns();
-@@ -1028,6 +1145,7 @@ int main(int argc, char **argv) {
+@@ -1028,6 +1151,7 @@ int main(int argc, char **argv) {
      }
      /* SDL_Quit frees what the game thread uses (the audio stream, ...): stop it first. If it does not stop
       * (code that never polls), the end of the process cleans up instead. */
@@ -2415,7 +2613,7 @@ index 0000000..6fe4f81
 +}
 diff --git a/runtime/movie_hw.c b/runtime/movie_hw.c
 new file mode 100644
-index 0000000..42a7811
+index 0000000..3257b09
 --- /dev/null
 +++ b/runtime/movie_hw.c
 @@ -0,0 +1,262 @@
@@ -2574,7 +2772,7 @@ index 0000000..42a7811
 +    snprintf(out, n, "%smods/cutscenes/%s.mp4", rt_data_dir(), base);
 +    if (SDL_GetPathInfo(out, &info) && info.type == SDL_PATHTYPE_FILE) return 1;
 +    rt_log("movie: %s, the game's own", base);
-+    if (!se_available()) return 0;
++    if (!display_setting_get(SET_STEAM_MOVIES) || !se_available()) return 0;
 +    for (size_t i = 0; i < SDL_arraysize(steam_movies); i++) {
 +        if (strcmp(base, steam_movies[i].ds)) continue;
 +        int subtitled = !strcmp(steam_movies[i].steam, "007") && ui_game_language() != LANGUAGE_ID_JAPANESE;
@@ -2700,6 +2898,98 @@ index 0000000..fea2a92
 +double hw_movie_time(void);         /* seconds played */
 +void hw_movie_volume(float v);
 +void hw_movie_close(void);
+diff --git a/runtime/music.c b/runtime/music.c
+index bf3bd69..20870fa 100644
+--- a/runtime/music.c
++++ b/runtime/music.c
+@@ -72,7 +72,9 @@ typedef struct Source {
+     SteamTrack *track;            /* a Steam track's data (a reference), read through avio */
+     AVIOContext *avio;
+     int64_t mem_pos;
+-    int pending;                  /* waiting for the Steam track named seq to be unpacked: nothing else is open */
++    int pending;                  /* not opened yet: waiting for the Steam track named seq to be unpacked, or (held) an
++                                   * effect that is, opened where it is mixed: opening costs the driver's thread too much */
++    SteamTrack *held;
+     char seq[16];
+     int highpass;                 /* a Steam effect: played without what lies below 20 Hz (drift) */
+     double hp[2][4];              /* the high-pass's state per channel: inputs x1 x2, outputs y1 y2 */
+@@ -171,7 +173,9 @@ static Source *open_source(const char *path, int msu, SteamTrack *track, int qui
+         av_dict_set(&opts, "ch_layout", "stereo", 0);
+         av_dict_set(&opts, "skip_initial_bytes", "8", 0);
+     }
+-    int ok = avformat_open_input(&s->fmt, track ? "" : path, in, &opts) == 0;
++    char url[1040]; /* "ux0:" is no protocol */
++    snprintf(url, sizeof url, "file:%s", track ? "" : path);
++    int ok = avformat_open_input(&s->fmt, track ? "" : url, in, &opts) == 0;
+     av_dict_free(&opts);
+     /* a Steam track's demuxer sets its stream whole (and an effect opens on the game thread, often) */
+     ok = ok && (track || avformat_find_stream_info(s->fmt, NULL) >= 0);
+@@ -391,10 +395,26 @@ static const char *const extensions[] = {"ogg", "opus", "flac", "mp3", "wav", "m
+ /* The replacement for sequence q (mods/music/BGM_*.*, mods/sounds/SE_*.*), or NULL. */
+ static Source *open_replacement(const SdatSeq *q) {
+     const char *base = rt_data_dir();
++    static uint8_t listed, there[2][512 / 8]; /* the numbers with a file: looking for each takes a console milliseconds */
++    int effect = sdat_is_effect(q), number = (int)strtol(q->name + (effect ? 3 : 4), NULL, 16) & 511;
++    for (int k = 0; k < 2 && !(listed & 1 << k); k++) {
++        char dir[1024];
++        snprintf(dir, sizeof dir, "%smods/%s", base, k ? "sounds" : "music");
++        int n = 0;
++        char **names = SDL_GlobDirectory(dir, k ? "SE_*" : "BGM_*", SDL_GLOB_CASEINSENSITIVE, &n);
++        for (int i = 0; names && i < n; i++) {
++            int v = (int)strtol(names[i] + (k ? 3 : 4), NULL, 16) & 511;
++            there[k][v / 8] |= (uint8_t)(1 << v % 8);
++        }
++        if (names && n) rt_log("%s mods: %d files", k ? "sound" : "music", n);
++        SDL_free(names);
++        listed |= (uint8_t)(1 << k);
++    }
++    if (!(there[effect][number / 8] & 1 << number % 8)) return NULL;
+     for (size_t i = 0; i < SDL_arraysize(extensions); i++) {
+         char path[1024];
+         snprintf(path, sizeof path, "%smods/%s/%s.%s", base, sdat_is_effect(q) ? "sounds" : "music", q->name, extensions[i]);
+-        SDL_PathInfo info;
++        SDL_PathInfo info = {0}; /* its enum may be narrower where SDL was compiled */
+         if (!SDL_GetPathInfo(path, &info) || info.type != SDL_PATHTYPE_FILE) continue;
+         int msu = !strcmp(extensions[i], "pcm");
+         Source *s = open_source(path, msu, NULL, 0);
+@@ -442,8 +462,10 @@ void music_prepare(int pno, uint32_t seq_data, uint32_t bank) {
+         if (!sdat_is_effect(found[i])) continue; /* not ready yet: the DS's effect plays */
+         if (has_sample_mods(found[i])) break; /* the player's samples come before Steam's effect */
+         SteamTrack *t = NULL;
+-        if (steam_sound_get(found[i]->name, &t) != 1 || !(sources[pno] = open_source(found[i]->name, 0, t, 0))) continue;
+-        Source *s = sources[pno];
++        if (steam_sound_get(found[i]->name, &t) != 1 || !(sources[pno] = av_mallocz(sizeof(Source)))) continue;
++        Source *s = sources[pno]; /* opened by music_mix */
++        s->pending = 1, s->held = t, s->once = t->loop_end < 0;
++        SDL_strlcpy(s->seq, found[i]->name, sizeof s->seq);
+         s->ref_db = found[i]->volume ? (int)SDL_lround(400.0 * SDL_log10(found[i]->volume / 127.0)) : 0;
+         s->effect = 1;
+         s->gain = t->gain > 0 ? t->gain : STEAM_SOUND_GAIN;
+@@ -517,10 +539,11 @@ void music_mix(float *out, uint32_t frames, int speed, int effect_speed, float m
+         Source *s = *slot;
+         if (s && s->pending) { /* a Steam track: opened once unpacked, dropped if it cannot be (the sequence plays) */
+             SteamTrack *t = NULL;
+-            int r = steam_music_get(s->seq, &t);
++            int r = s->held ? t = s->held, 1 : steam_music_get(s->seq, &t);
+             if (r == 0) continue;
+             Source *o = r > 0 ? open_source(s->seq, 0, t, 0) : NULL;
+             if (o) o->ref_db = s->ref_db, o->running = s->running, o->db = s->db;
++            if (o && s->held) o->effect = 1, o->gain = s->gain;
+             close_source(s);
+             *slot = s = o;
+         }
+diff --git a/runtime/patches.c b/runtime/patches.c
+index a288d3a..9c6de7f 100644
+--- a/runtime/patches.c
++++ b/runtime/patches.c
+@@ -49,6 +49,7 @@ static int intro_first; /* the front end's first intro is still to come */
+ static int check_result; /* the front end entered at the save check, whose result is the next one read */
+ 
+ void rt_ct_front_end(CPU *cpu) {
++    rt_region_check();
+     check_result = R[0] == 0;
+     intro_first = 1;
+     rt_call_wrapped(cpu, "main", GAME_ADDR(0x0204bfccu, 0x0204bffcu));
 diff --git a/runtime/resume.c b/runtime/resume.c
 index 2007524..95b1a29 100644
 --- a/runtime/resume.c
@@ -2752,14 +3042,25 @@ index 5ab0dec..e5e5883 100644
  /* Calls a game function from runtime C code with arguments in r0-r2; returns r0. */
  uint32_t rt_call_game(CPU *cpu, uint32_t addr, uint32_t a0, uint32_t a1, uint32_t a2);
 diff --git a/runtime/rt_dispatch.c b/runtime/rt_dispatch.c
-index 266a8d1..c5ded71 100644
+index 266a8d1..54c9ad5 100644
 --- a/runtime/rt_dispatch.c
 +++ b/runtime/rt_dispatch.c
-@@ -21,7 +21,12 @@ static void *runtime_symbol(const char *name) {
+@@ -8,6 +8,7 @@
+ #include "rt.h"
+ 
+ const RtGame *rt_game;
++static int other_region; /* the ROM is the European game and the code the American, or the other way around */
+ 
+ #ifdef __ANDROID__
+ /* The phone builds the library with TinyCC, and Android's loader refuses it (elf_load.h): ours loads it, with the
+@@ -21,7 +22,15 @@ static void *runtime_symbol(const char *name) {
  #endif
  
  int rt_game_load(const char *path, const char **error) {
 -#ifdef __ANDROID__
++#ifndef __vita__
++    if (SDL_getenv("EGG_SWAP_ROM") && !rt_load_rom(SDL_getenv("EGG_SWAP_ROM"))) return 0; /* tests: this ROM after all */
++#endif
 +#ifdef __vita__ /* linked in */
 +    extern const RtGame egg_game;
 +    (void)path;
@@ -2769,7 +3070,29 @@ index 266a8d1..c5ded71 100644
      static char why[512];
      ElfLib *lib = elf_load(path, runtime_symbol, why, sizeof why);
      if (!lib) {
-@@ -55,9 +60,16 @@ int rt_game_load(const char *path, const char **error) {
+@@ -44,20 +53,37 @@ int rt_game_load(const char *path, const char **error) {
+         UNLOAD(lib);
+         return 0;
+     }
+-    if (strcmp(g->game_code, rt_rom.code) != 0) {
++    /* The American and European games are the same program: one's code plays the other's ROM (region_check). */
++    if (strncmp(g->game_code, rt_rom.code, 3) || (g->game_code[3] == 'J') != (rt_rom.code[3] == 'J')) {
++#ifdef __vita__
++        *error = g->game_code[3] == 'J' ? "This package was made from the Japanese game, and the ROM in ux0:data/ct/ is another version.\n"
++                                          "Use the Japanese ROM, or the package made for yours."
++                                        : "This package was made from the European or American game, and the ROM in ux0:data/ct/ is another version.\n"
++                                          "Use one of those ROMs, or a package made from yours.";
++#else
+         *error = "the game library was built from another version of the game than this ROM";
++#endif
+         UNLOAD(lib);
+         return 0;
+     }
+ #undef UNLOAD
++    other_region = strcmp(g->game_code, rt_rom.code) != 0;
++    if (other_region) rt_log("rom: %s, played by the code of %s", rt_rom.code, g->game_code);
+     rt_game = g; /* stays loaded */
+     return 1;
  }
  
  void rt_call_wrapped(CPU *cpu, const char *module, uint32_t addr) {
@@ -2786,7 +3109,49 @@ index 266a8d1..c5ded71 100644
              w->fn(cpu);
              return;
          }
-@@ -90,8 +102,18 @@ int rt_overlay_resident(int id) {
+@@ -65,6 +91,21 @@ void rt_call_wrapped(CPU *cpu, const char *module, uint32_t addr) {
+     rt_fatal(cpu, "no recompiled original for %s 0x%08x", module, addr);
+ }
+ 
++/* All that differs between the American and the European program: the order of the console's system calls' stubs, at the
++ * start of the code (config/arm9/symbols.txt and config/regions/YQUP's). Their code is called by name; an address taken
++ * from memory is the ROM's. */
++static const struct { uint16_t usa, europe; } stubs[] = {
++    {0x06a, 0x720}, {0x0bc, 0x144}, {0x114, 0x3ac}, {0x188, 0x212}, {0x1f0, 0x5d0}, {0x24e, 0x642},
++    {0x2d4, 0x07a}, {0x346, 0x48c}, {0x3ba, 0x274}, {0x434, 0x6b0}, {0x482, 0x554}, {0x502, 0x79c},
++    {0x56c, 0x0e6}, {0x5ca, 0x4ea}, {0x636, 0x2c8}, {0x696, 0x1b8}, {0x712, 0x424}, {0x794, 0x32a}};
++static uint32_t stub_here(uint32_t addr) {
++    if (addr - 0x02000000u >= 0x800u) return addr;
++    for (size_t i = 0; i < SDL_arraysize(stubs); i++) {
++        if ((addr & 0xFFF) == (rt_rom.code[3] == 'E' ? stubs[i].usa : stubs[i].europe)) return 0x02000000u + (rt_rom.code[3] == 'E' ? stubs[i].europe : stubs[i].usa);
++    }
++    return addr;
++}
++
+ static int code_matches(uint32_t addr, const RtFuncEntry *e) {
+     uint32_t h = 0x811C9DC5u;
+     for (uint32_t i = 0; i < e->sig_len; i++) h = (h ^ rt_r8(addr + i)) * 0x01000193u;
+@@ -82,6 +123,19 @@ static int find_at_or_before(const RtModule *m, uint32_t addr) {
+     return (int)lo - 1;
+ }
+ 
++/* Once the game's code is in memory: that it is the code this one was made from, past the stubs. */
++void rt_region_check(void) {
++    static int done;
++    if (done++) return;
++    unsigned n = 0, other = 0;
++    for (unsigned i = 0; i < rt_game->module_count; i++) {
++        const RtModule *m = &rt_game->modules[i];
++        if (m->overlay_id >= 0) continue;
++        for (unsigned k = 0; k < m->count; k++) if (m->funcs[k].addr >= 0x02000800u && m->funcs[k].addr < 0x03000000u) n++, other += !code_matches(m->funcs[k].addr, &m->funcs[k]);
++    }
++    rt_log("rom: %s, %u of %u functions differ from %s's", rt_rom.code, other, n, rt_game->game_code);
++}
++
+ int rt_overlay_resident(int id) {
+     for (unsigned i = 0; i < rt_game->module_count; i++) {
+         const RtModule *m = &rt_game->modules[i];
+@@ -90,8 +144,19 @@ int rt_overlay_resident(int id) {
      return 0;
  }
  
@@ -2796,6 +3161,7 @@ index 266a8d1..c5ded71 100644
 +
  int rt_dispatch(CPU *cpu, uint32_t addr) {
      addr &= ~1u;
++    if (other_region) addr = stub_here(addr);
 +    unsigned slot = (addr >> 2 ^ addr >> 10) & 255;
 +    if (known[slot].addr == addr && known[slot].fn) {
 +        known[slot].fn(cpu);
@@ -2805,7 +3171,7 @@ index 266a8d1..c5ded71 100644
      const RtFuncEntry *inside = NULL;
      for (unsigned i = 0; i < rt_game->module_count; i++) {
          const RtModule *m = &rt_game->modules[i];
-@@ -99,9 +121,11 @@ int rt_dispatch(CPU *cpu, uint32_t addr) {
+@@ -99,9 +164,11 @@ int rt_dispatch(CPU *cpu, uint32_t addr) {
          int k = find_at_or_before(m, addr);
          if (k < 0) continue;
          const RtFuncEntry *e = &m->funcs[k];
@@ -3295,7 +3661,7 @@ index c33af0d..0e133d7 100644
   * shown alone, except on Android, where the row is shown and Game Mode is the player's (the one-screen DS-mode
   * battle interface). With both screens shown, the game's Game Mode is the player's. */
 diff --git a/runtime/snd.c b/runtime/snd.c
-index 518d0a1..9d84ea0 100644
+index 518d0a1..703dd84 100644
 --- a/runtime/snd.c
 +++ b/runtime/snd.c
 @@ -857,11 +857,45 @@ static uint16_t bgm_channels(void) {
@@ -3416,7 +3782,7 @@ index 518d0a1..9d84ea0 100644
 +
 +void snd_keep_start(void) {
 +    if (keep_lock || !(keep_lock = SDL_CreateMutex())) return;
-+    SDL_Thread *t = SDL_CreateThread(keeper_main, "sound keeper", NULL);
++    SDL_Thread *t = sound_thread(keeper_main, "sound keeper");
 +    if (t) SDL_DetachThread(t), keeping = 1;
 +}
 +
@@ -3484,10 +3850,32 @@ index 518d0a1..9d84ea0 100644
      RT_STATE(s, tracks);
      RT_STATE(s, players);
 diff --git a/runtime/sound.h b/runtime/sound.h
-index dbd6d9e..b91945a 100644
+index dbd6d9e..9a9c976 100644
 --- a/runtime/sound.h
 +++ b/runtime/sound.h
-@@ -39,6 +39,8 @@ extern SpuMod spu_mod[SPU_CHANNELS];
+@@ -1,8 +1,21 @@
+ /* Sound: the ARM7's 16 hardware channels (spu.c) and the SND driver that runs on them (snd.c). */
+ #pragma once
+ 
++#include <SDL3/SDL.h>
++
+ #include "rt.h"
+ 
++/* A thread with a stack for FFmpeg: a console's have 64 KB if let. */
++static inline SDL_Thread *sound_thread(SDL_ThreadFunction fn, const char *name) {
++    SDL_PropertiesID p = SDL_CreateProperties();
++    SDL_SetPointerProperty(p, SDL_PROP_THREAD_CREATE_ENTRY_FUNCTION_POINTER, (void *)fn);
++    SDL_SetStringProperty(p, SDL_PROP_THREAD_CREATE_NAME_STRING, name);
++    SDL_SetNumberProperty(p, SDL_PROP_THREAD_CREATE_STACKSIZE_NUMBER, 512 << 10);
++    SDL_Thread *t = SDL_CreateThreadWithProperties(p);
++    SDL_DestroyProperties(p);
++    return t;
++}
++
+ #define SPU_CHANNELS 16
+ #define SPU_RATE 48000 /* output sample rate */
+ #define SPU_CLOCK 16756991.0 /* channel timers count at half the bus clock */
+@@ -39,6 +52,8 @@ extern SpuMod spu_mod[SPU_CHANNELS];
  
  void spu_open_output(void);    /* host thread, once at startup */
  void spu_reset(void);
@@ -3496,7 +3884,7 @@ index dbd6d9e..b91945a 100644
  void spu_start(int ch);        /* key on: restart playback with the channel's current settings */
  /* Game thread: mix this much output (host time) and queue it. Fast forward: channels play `speed` times faster
   * (higher), except those in `normal`; the music mods play music_speed times faster. Channels in `music` and the music
-@@ -46,6 +48,8 @@ void spu_start(int ch);        /* key on: restart playback with the channel's cu
+@@ -46,6 +61,8 @@ void spu_start(int ch);        /* key on: restart playback with the channel's cu
  void spu_render(double seconds, int speed, uint16_t normal, uint16_t music, float music_gain, float effects_gain,
                  int music_speed);
  
@@ -3538,8 +3926,23 @@ index c6f9039..caca258 100644
  void dump_spu_open_output(void);
  void dump_spu_reset(void);
  void dump_spu_start(int ch);
+diff --git a/runtime/sound_mod.c b/runtime/sound_mod.c
+index 469f481..a84487a 100644
+--- a/runtime/sound_mod.c
++++ b/runtime/sound_mod.c
+@@ -157,7 +157,9 @@ static int decode(Mod *m) {
+     SwrContext *swr = NULL;
+     AVPacket *pkt = av_packet_alloc();
+     AVFrame *frame = av_frame_alloc();
+-    int ok = pkt && frame && avformat_open_input(&fmt, m->path, NULL, NULL) == 0 && avformat_find_stream_info(fmt, NULL) >= 0;
++    char url[sizeof m->path + 8]; /* "ux0:" is no protocol */
++    snprintf(url, sizeof url, "file:%s", m->path);
++    int ok = pkt && frame && avformat_open_input(&fmt, url, NULL, NULL) == 0 && avformat_find_stream_info(fmt, NULL) >= 0;
+     int stream = ok ? av_find_best_stream(fmt, AVMEDIA_TYPE_AUDIO, -1, -1, NULL, 0) : -1;
+     const AVCodec *codec = stream >= 0 ? avcodec_find_decoder(fmt->streams[stream]->codecpar->codec_id) : NULL;
+     ok = codec && (dec = avcodec_alloc_context3(codec)) != NULL &&
 diff --git a/runtime/spu.c b/runtime/spu.c
-index bbacfc7..13e74c8 100644
+index bbacfc7..d16c57e 100644
 --- a/runtime/spu.c
 +++ b/runtime/spu.c
 @@ -13,6 +13,8 @@
@@ -3738,7 +4141,7 @@ index bbacfc7..13e74c8 100644
                  int music_speed) {
 +    if (spu_beside && !piece_go) {
 +        piece_go = SDL_CreateSemaphore(0), piece_done = SDL_CreateSemaphore(0);
-+        SDL_Thread *t = SDL_CreateThread(sound_main, "sound", NULL);
++        SDL_Thread *t = sound_thread(sound_main, "sound");
 +        if (t) SDL_DetachThread(t);
 +        else spu_beside = 0;
 +    }
@@ -3813,10 +4216,29 @@ index bbacfc7..13e74c8 100644
      RT_STATE(s, spu_master);
      RT_STATE(s, frac_frames);
 diff --git a/runtime/steam_edges.c b/runtime/steam_edges.c
-index 5e7becd..04aa523 100644
+index 5e7becd..4a5ae5d 100644
 --- a/runtime/steam_edges.c
 +++ b/runtime/steam_edges.c
-@@ -345,6 +345,13 @@ void se_init(const char *dir) {
+@@ -110,6 +110,18 @@ static uint8_t *steam_file(const char *name, size_t *len) {
+ 
+ uint8_t *se_read(const char *name, size_t *len) { return se_available() ? steam_file(name, len) : NULL; }
+ 
++uint32_t se_length(const char *name) { /* as it is in the archive, packed */
++    Entry key = {name, 0, 0};
++    const Entry *e = se_available() && entries ? bsearch(&key, entries, (size_t)entry_count, sizeof *entries, by_name) : NULL;
++    return e ? e->size : 0;
++}
++
++uint32_t se_size(void) { /* what tells one copy's archive from another's */
++    uint32_t n = (uint32_t)entry_count;
++    for (int i = 0; entries && i < entry_count; i++) n = n * 31 + entries[i].size;
++    return n;
++}
++
+ int se_has(const char *name) {
+     Entry key = {name, 0, 0};
+     return se_available() && entries && bsearch(&key, entries, (size_t)entry_count, sizeof *entries, by_name);
+@@ -345,6 +357,13 @@ void se_init(const char *dir) {
      ok = try_copy(own);
  #endif
      if (!ok && dir && *dir) ok = try_copy(dir);
@@ -3830,11 +4252,178 @@ index 5e7becd..04aa523 100644
      if (!ok && env) {
          ok = try_copy(env);
      } else if (!ok) {
+diff --git a/runtime/steam_edges.h b/runtime/steam_edges.h
+index a78ae44..6f068f4 100644
+--- a/runtime/steam_edges.h
++++ b/runtime/steam_edges.h
+@@ -24,6 +24,8 @@ const char *se_language(int i);
+ uint8_t *se_read(const char *name, size_t *len);
+ /* Any thread: the copy's archive holds the file (0 without a copy). */
+ int se_has(const char *name);
++uint32_t se_length(const char *name); /* its size in the archive, 0 none */
++uint32_t se_size(void);                 /* a number that differs between copies of the game */
+ 
+ /* Game thread, each field frame: the room on screen. Its edges are built once the room has held for a few frames
+  * (its tiles in VRAM): location (the game's id), the room's bounds left..right (metatile columns, inclusive), the
 diff --git a/runtime/steam_music.c b/runtime/steam_music.c
-index 1991eee..3cdacde 100644
+index 1991eee..c394a48 100644
 --- a/runtime/steam_music.c
 +++ b/runtime/steam_music.c
-@@ -264,7 +264,7 @@ void steam_music_release(SteamTrack *t) {
+@@ -114,7 +114,15 @@ typedef struct Slot {
+     SteamTrack track;
+ } Slot;
+ 
+-static Slot slots[4];
++#ifdef __vita__
++void vita_thread_setup(const char *what);
++void vita_memory_log(const char *when);
++#define SLOTS 3
++#define ROOM (24u << 20) /* the tracks kept and the one being unpacked, twice: its data as they are in the file, too; the longest, 15 MB, takes 30 whatever this says */
++#else
++#define SLOTS 4
++#endif
++static Slot slots[SLOTS];
+ enum { EFFECTS = 512 };
+ static struct Effect { int state; uint8_t *data; SteamTrack track; } effects[EFFECTS]; /* EMPTY until unpacked */
+ static int effects_next = -1; /* the next effect the worker unpacks (-1: not asked for yet; EFFECTS: all done) */
+@@ -135,27 +143,71 @@ static float level(const char *seq, SteamTrack *t) {
+     return powf(10.0f, SDL_clamp(ds - steam, -LEVEL_MAX_DB, LEVEL_MAX_DB) / 20.0f);
+ }
+ 
++/* The effects' gains, kept beside the Steam copy's files on a console, which takes a minute or more to measure them. */
++static struct { char magic[8]; char rom[4]; uint32_t steam; float gain[EFFECTS]; } levels;
++static int levels_kept;
++static void levels_path(char *out, size_t n) { snprintf(out, n, "%sresources/levels.dat", rt_data_dir()); }
++
++static void levels_load(void) {
++    char path[1100];
++    size_t n = 0;
++    levels_path(path, sizeof path);
++    void *d = SDL_LoadFile(path, &n);
++    if (d && n == sizeof levels) memcpy(&levels, d, n);
++    SDL_free(d);
++    levels_kept = !memcmp(levels.magic, "CTLEVEL1", 8) && !memcmp(levels.rom, rt_rom.code, 4) && levels.steam == se_size();
++}
++
++static void levels_save(void) {
++    char path[1100];
++    levels_path(path, sizeof path);
++    memcpy(levels.magic, "CTLEVEL1", 8), memcpy(levels.rom, rt_rom.code, 4), levels.steam = se_size();
++    if (!SDL_SaveFile(path, &levels, sizeof levels)) rt_log("steam sound: cannot write %s", path);
++}
++
+ static int SDLCALL worker(void *unused) {
+     (void)unused;
++    Uint64 effects_from = 0;
++    unsigned effects_bytes = 0, effects_count = 0;
+     SDL_LockMutex(lock);
+     for (;;) {
+         Slot *s = NULL;
+-        for (int i = 0; i < 4 && !s; i++) {
++        for (int i = 0; i < SLOTS && !s; i++) {
+             if (slots[i].state == QUEUED) s = &slots[i];
+         }
+         if (!s && effects_next >= 0 && effects_next < EFFECTS) { /* an effect, between music requests */
+             int i = effects_next++;
++#ifdef __vita__
++            vita_thread_setup("steam effects");
++#endif
+             char path[64];
+             snprintf(path, sizeof path, "Sound/SE/SE_%03X.sab", i);
+             SDL_UnlockMutex(lock);
++            if (!i) {
++                effects_from = SDL_GetTicks();
++#ifndef __vita__
++                if (getenv("EGG_STEAM_LEVELS"))
++#endif
++                levels_load();
++            }
+             size_t n = 0;
+             uint8_t *d = se_has(path) ? se_read(path, &n) : NULL;
+             SteamTrack t = {0};
+             int had = d != NULL;
+             if (d && !parse(d, n, &t)) free(d), d = NULL;
+             if (had && !d) rt_log("steam sound: %s cannot be read", path);
+-            if (d) t.gain = level(path + 9, &t);
+-            if (i == EFFECTS - 1) sounddump_effect_loudness(NULL); /* all measured */
++            if (d) levels.gain[i] = t.gain = levels_kept ? levels.gain[i] : level(path + 9, &t), effects_bytes += (unsigned)n, effects_count++;
++            if (i == EFFECTS - 1) { /* all measured */
++                sounddump_effect_loudness(NULL);
++                rt_log("steam sound: %u effects, %.1f MB, ready after %.1f s%s", effects_count, effects_bytes / 1048576.0,
++                       (double)(SDL_GetTicks() - effects_from) / 1000, levels_kept ? " (their levels kept from before)" : "");
++#ifdef __vita__
++                if (!levels_kept) levels_save();
++                vita_memory_log("with the Steam effects");
++#else
++                if (!levels_kept && getenv("EGG_STEAM_LEVELS")) levels_save();
++#endif
++            }
+             SDL_LockMutex(lock);
+             effects[i].data = d;
+             effects[i].track = t;
+@@ -169,12 +221,34 @@ static int SDLCALL worker(void *unused) {
+         char path[64];
+         path_of(s->seq, path, sizeof path);
+         s->state = LOADING; /* a loading slot is never reused, so s stays this track's */
++#ifdef __vita__
++        vita_thread_setup("steam music");
++        for (;;) { /* room for it: the least recent tracks not playing go */
++            size_t held = 2 * (size_t)se_length(path);
++            Slot *oldest = NULL;
++            for (int i = 0; i < SLOTS; i++) {
++                Slot *c = &slots[i];
++                if (c == s || !c->data) continue;
++                held += c->track.len;
++                if (c->state == READY && !c->refs && (!oldest || c->used < oldest->used)) oldest = c;
++            }
++            if (held <= ROOM || !oldest) break;
++            free(oldest->data);
++            memset(oldest, 0, sizeof *oldest);
++        }
++        Uint64 from = SDL_GetTicks();
++#endif
+         SDL_UnlockMutex(lock);
+         size_t n = 0;
+         uint8_t *d = se_read(path, &n);
+         SteamTrack t = {0};
+         if (d && !parse(d, n, &t)) free(d), d = NULL;
+         if (!d) rt_log("steam music: %s cannot be read", path);
++#ifdef __vita__
++        rt_log("steam music: %s, %.1f MB in %u ms", path, n / 1048576.0, (unsigned)(SDL_GetTicks() - from));
++        static size_t most;
++        if (n > most) most = n, vita_memory_log("with the largest track so far");
++#endif
+         SDL_LockMutex(lock);
+         s->data = d;
+         s->track = t;
+@@ -190,7 +264,7 @@ static int start(void) {
+     wake = SDL_CreateCondition();
+     if (!l || !wake) return 0;
+     lock = l;
+-    SDL_Thread *t = SDL_CreateThread(worker, "steam music", NULL);
++    SDL_Thread *t = sound_thread(worker, "steam music");
+     if (!t) return 0;
+     SDL_DetachThread(t); /* waits for work until the program ends */
+     return 1;
+@@ -207,7 +281,7 @@ int steam_music_get(const char *seq, SteamTrack **out) {
+     int r = 0;
+     SDL_LockMutex(lock);
+     Slot *s = NULL, *reuse = NULL;
+-    for (int i = 0; i < 4; i++) {
++    for (int i = 0; i < SLOTS; i++) {
+         Slot *c = &slots[i];
+         if (c->state != EMPTY && !strcmp(c->seq, seq)) s = c;
+         int idle = c->state == EMPTY || ((c->state == READY || c->state == FAILED) && !c->refs);
+@@ -254,7 +328,7 @@ int steam_sound_get(const char *seq, SteamTrack **out) {
+ void steam_music_release(SteamTrack *t) {
+     if (!t || !lock) return;
+     SDL_LockMutex(lock);
+-    for (int i = 0; i < 4; i++) {
++    for (int i = 0; i < SLOTS; i++) {
+         if (&slots[i].track == t && slots[i].refs > 0) slots[i].refs--;
+     }
+     SDL_UnlockMutex(lock);
+@@ -264,7 +338,7 @@ void steam_music_release(SteamTrack *t) {
  static int check_one(const char *kind, const char *seq, SteamTrack *t, double ms) {
      size_t header = t->pcm ? 0 : (size_t)t->data[6] << 8 | t->data[7];
      int ok = t->pcm || (header + 2 <= t->len && t->data[header] == 0xFF && t->data[header + 1] == 0xFF);
@@ -3844,10 +4433,24 @@ index 1991eee..3cdacde 100644
      if (t->gain > 0) printf(", levelled %+.1f dB", 20.0 * log10(t->gain));
      if (t->loop_end >= 0) { /* the loop: a seek back to its start lands in its block */
 diff --git a/runtime/steam_text.c b/runtime/steam_text.c
-index 331e736..a79a168 100644
+index 331e736..9fb1978 100644
 --- a/runtime/steam_text.c
 +++ b/runtime/steam_text.c
-@@ -994,7 +994,7 @@ void st_check(void) {
+@@ -448,6 +448,13 @@ static void load_fonts(const char *lang) {
+     const char *dir = "";
+ #endif
+     gfxfont_extra_reset();
++#ifdef __vita__
++    { /* no fonts to be had: the player's, for the languages with other alphabets */
++        char path[600];
++        snprintf(path, sizeof path, "%sresources/font.ttf", rt_data_dir());
++        gfxfont_fallback(path);
++    }
++#endif
+     for (int pass = 0; pass < 2; pass++) { /* the language's own, then the others */
+         for (size_t i = 0; i < SDL_arraysize(by_lang); i++) {
+             if ((*by_lang[i].lang == 0) != pass || (pass == 0 && strcmp(by_lang[i].lang, lang))) continue;
+@@ -994,7 +1001,7 @@ void st_check(void) {
          size_t len = 0;
          uint8_t *out = bytes && lens ? msg_build(&m, bytes, lens, &len) : NULL;
          if (out && len == f->size && !memcmp(out, rt_rom.data + f->offset, len)) same++;
@@ -4026,7 +4629,7 @@ index d403d01..e5a3ff7 100644
  void strips_side_wait(void);
  int strips_sleeping(void);   /* helpers and side thread asleep now (test) */
 diff --git a/runtime/system_menu.c b/runtime/system_menu.c
-index 8585c78..beadfa5 100644
+index 8585c78..2bb9bdf 100644
 --- a/runtime/system_menu.c
 +++ b/runtime/system_menu.c
 @@ -57,6 +57,7 @@
@@ -4094,7 +4697,7 @@ index 8585c78..beadfa5 100644
          if (cheats_page || steam_page || audio_page || (i != SET_LANGUAGE && i != SET_LANGUAGE_JP)) continue;
          for (int v = SET_AUDIOS; v < SET_STEAMS; v++) rows[n++] = v;
 -        rows[n++] = ROW_STEAM;
-+        if (!sysmenu_console()) rows[n++] = ROW_STEAM;
++        if (!sysmenu_console() || se_available()) rows[n++] = ROW_STEAM;
 +    }
 +    for (int i = from + 1; i < n && sysmenu_console(); i++) { /* by section, then by name */
 +        int r = rows[i], j = i;
@@ -4268,7 +4871,7 @@ index 99ef080..df3c0ba 100644
  /* Tests: the rows' scroll (layer rows), and the row whose choice list is open (-1: none). */
  float tmenu_offset(void);
 diff --git a/runtime/video.c b/runtime/video.c
-index ce36efb..68df1e9 100644
+index ce36efb..6d78369 100644
 --- a/runtime/video.c
 +++ b/runtime/video.c
 @@ -10,8 +10,16 @@
@@ -5072,7 +5675,7 @@ index ce36efb..68df1e9 100644
           * over the Zeal palace's Mammon Machine room, BG0) as on the room's lines: not hidden beside the room. */
          int margin_bgs = (margin_bg(e, 0) ? 1 : 0) | (margin_bg(e, 1) ? 2 : 0);
 -        if (m) steam_line(e, y, dispcnt, bgline, bghd, enabled, e->repeat_bgs | e->drift_bgs | own_bgs | e->solid_bgs | e->radial_bgs | e->radial_kept | e->overlay_bgs | e->zoom_bgs | pictures_behind(e) | (margin_bgs & e->frame_solid), under, box);
-+        if (gpu) memset(steam_edge, 0, (size_t)width);
++        if (gpu && !gpu_edges(e, &gpu_bgs, bgline)) memset(steam_edge, 0, (size_t)width);
 +        else if (m) steam_line(e, y, dispcnt, bgline, bghd, enabled, e->repeat_bgs | e->drift_bgs | own_bgs | e->solid_bgs | e->radial_bgs | e->radial_kept | e->overlay_bgs | e->zoom_bgs | pictures_behind(e) | (margin_bgs & e->frame_solid), under, box);
          if (enabled[1]) grate_line(e, y, bgline[1], hd_on ? &bghd[1] : NULL);
          for (int bg = 0; bg < 2; bg++) { /* the margins: the layer's own line there, the frame's layer with the room's edges on it */
@@ -5953,7 +6556,7 @@ index 9291382..5545945 100644
  
  #define SCREEN_W 256
 diff --git a/runtime/widescreen.c b/runtime/widescreen.c
-index 0a724b1..ed6fb81 100644
+index 0a724b1..874d394 100644
 --- a/runtime/widescreen.c
 +++ b/runtime/widescreen.c
 @@ -97,6 +97,14 @@ static struct {
@@ -6222,7 +6825,16 @@ index 0a724b1..ed6fb81 100644
  void ws_view_shift(int *x, int *y, int *bgs) {
      *x = view_x - view_lead[0], *y = view_y - view_lead[1], *bgs = view_bgs | held_bgs; /* the BGs' camera's */
  }
-@@ -3027,7 +3087,14 @@ static uint32_t hdma_cnt(uint32_t end, int bg, int line) {
+@@ -2947,6 +3007,8 @@ int ws_omen_kept(int x) { return !wave_on || (wave_x(x) >= 8 && wave_x(x) < SCRE
+ 
+ int ws_map_source(int bg) { return zoom_still >> bg & 1 ? zoom_bg : bg; }
+ 
++int ws_map_zoomed(void) { return wave_on || zoom_bg >= 0 || zoom_still; }
++
+ int ws_map_zoom(int bg, int sx, int sy, int *wx, int *wy, uint16_t *entry) {
+     if (bg == 2 && wave_on) {
+         *wx = wave_x(*wx);
+@@ -3027,7 +3089,14 @@ static uint32_t hdma_cnt(uint32_t end, int bg, int line) {
   * effect's, the room's layers were stretched with its band and the battle seemed to zoom in (Frog's Water). Only
   * lines on the same map count: a text box's lines switch BG0/BG1 to the box's maps, with their own scroll, through
   * the HDMA (the Blackbird's cell), and the room's BG0 beyond its ends was taken for an effect's and shown. */
@@ -6238,7 +6850,7 @@ index 0a724b1..ed6fb81 100644
      uint32_t end = rt_r32(HDMA_END);
      if (end < HDMA_CHANNELS || end > HDMA_CHANNELS + 0x28 * 32) return 0;
      int bgs = 0;
-@@ -3038,8 +3105,7 @@ int ws_hdma_bgs(void) {
+@@ -3038,8 +3107,7 @@ int ws_hdma_bgs(void) {
          int bg = (int)((dst - 0x04000010u) >> 2);
          uint32_t map = hdma_cnt(end, bg, (int)first);
          for (uint32_t y = first + 1; y <= last && y < SCREEN_H; y++) {
@@ -6249,7 +6861,7 @@ index 0a724b1..ed6fb81 100644
                  break;
              }
 diff --git a/runtime/widescreen.h b/runtime/widescreen.h
-index 02825b8..e3dca09 100644
+index 02825b8..3bfe285 100644
 --- a/runtime/widescreen.h
 +++ b/runtime/widescreen.h
 @@ -14,6 +14,7 @@ void ws_fill_margins(int margin, int rows, int limit, int limit_rows, int fill,
@@ -6260,6 +6872,14 @@ index 02825b8..e3dca09 100644
  int ws_omen_scene(void); /* the Black Omen appearing over the Earth (location 0x1f6) is shown */
  int ws_omen_kept(int x); /* BG2's column x (0..255) shows the Omen's own picture, not a column past its sides the wave brings in */
  int ws_sun_shrine(void); /* the Sun Shrine of 2300 A.D. (location 0xff) is shown */
+@@ -56,6 +57,7 @@ int ws_steam_bg(int bg, int *x, int *y);
+ int ws_steam_repeat(int bg, int *x, int *y);
+ /* A BG's map zoomed by the scene beside the screen: the cell its steps reach for the screen's pixel sx, sy (the BG's
+  * world pixel wx, wy moved there): 1 the zoomed map's entry, 2 the room's edges at wx, wy; 0 not zoomed. */
++int ws_map_zoomed(void); /* 0: ws_map_zoom has nothing for any BG */
+ int ws_map_zoom(int bg, int sx, int sy, int *wx, int *wy, uint16_t *entry);
+ /* The BG whose room layer bg shows: the zoomed BG for a still copy of its map, else bg. */
+ int ws_map_source(int bg);
 diff --git a/tools/recomp/overrides.txt b/tools/recomp/overrides.txt
 index 3d6bdd2..aa73001 100644
 --- a/tools/recomp/overrides.txt

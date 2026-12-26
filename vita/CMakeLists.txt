@@ -9,15 +9,17 @@ include("${VITASDK}/share/vita.cmake" REQUIRED)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_EXTENSIONS ON)
 
-set(CT_VERSION 00.22)
+set(CT_VERSION 00.23)
 set(EGG_DIR "" CACHE PATH "Egg of Time, patched")
 set(VITASHARK_DIR "" CACHE PATH "vitaShaRK's include/ and lib/")
+set(FFMPEG_DIR "" CACHE PATH "FFmpeg's include/ and lib/ (scripts/ffmpeg.sh)")
 set(EGG_GEN "" CACHE PATH "Generated game code (gen/)")
+set(VITA_GAP 0 CACHE STRING "bytes between the code and the data; another when vita-elf-create says that they overlap")
 find_package(SDL3 CONFIG REQUIRED)
 
 file(GLOB RUNTIME CONFIGURE_DEPENDS "${EGG_DIR}/runtime/*.c")
-# Desktop and phone parts: building the game library, Discord, media players, online achievements.
-list(FILTER RUNTIME EXCLUDE REGEX "/(discord_presence|elf_load|rom_extract|recomp_project|recomp_translate|recomp_gen|movie|music|sound_mod|cheevos)\\.c$")
+# Desktop and phone parts: building the game library, Discord, the movies' player, online achievements.
+list(FILTER RUNTIME EXCLUDE REGEX "/(discord_presence|elf_load|rom_extract|recomp_project|recomp_translate|recomp_gen|movie|media_stubs|cheevos)\\.c$")
 include("${EGG_GEN}/sources.cmake" OPTIONAL)
 file(GLOB GAME CONFIGURE_DEPENDS "${EGG_GEN}/*.c")
 
@@ -33,11 +35,15 @@ list(FILTER DEEP INCLUDE REGEX "/(mobiclip_itcm_00|ov008_whole_00)\\.c$")
 set_source_files_properties(${DEEP} PROPERTIES COMPILE_OPTIONS "-O1;-w")
 set_source_files_properties("${EGG_DIR}/runtime/main.c" PROPERTIES COMPILE_DEFINITIONS "CT_RELEASE=\"${CT_VERSION}\"")
 set_source_files_properties(${RUNTIME} vita.c gpu.c movie.c discord_stub.c PROPERTIES COMPILE_OPTIONS "-O2;-Wall;-Wno-unused-function")
+set_source_files_properties(vita.c PROPERTIES COMPILE_DEFINITIONS VITA_GAP=${VITA_GAP})
 set_source_files_properties(gpu.c PROPERTIES COMPILE_OPTIONS "-O2;-Wall;-I${VITASHARK_DIR}/include")
 set_source_files_properties("${EGG_DIR}/runtime/video.c" PROPERTIES COMPILE_OPTIONS "-O3;-Wall;-Wno-unused-function")
+# FFmpeg (scripts/ffmpeg.sh) is compiled with enums as ints, and so must be what reads its structures.
+set_source_files_properties("${EGG_DIR}/runtime/music.c" "${EGG_DIR}/runtime/sound_mod.c" PROPERTIES COMPILE_OPTIONS "-O2;-Wall;-Wno-unused-function;-fno-short-enums;-I${FFMPEG_DIR}/include")
+target_link_directories(ct PRIVATE ${FFMPEG_DIR}/lib)
 target_link_options(ct PRIVATE -Wl,-q -Wl,-z,nocopyreloc -Wl,--wrap=rename)
 target_link_directories(ct PRIVATE ${VITASHARK_DIR}/lib)
-target_link_libraries(ct PRIVATE SDL3::SDL3-static m
+target_link_libraries(ct PRIVATE SDL3::SDL3-static avformat avcodec swresample avutil m
   vitashark SceShaccCgExt SceShaccCg_stub_weak taihen_stub SceKernelDmacMgr_stub SceKernelModulemgr_stub
   SceAppMgr_stub SceAvPlayer_stub SceAudio_stub SceSysmodule_stub SceGxm_stub ScePower_stub SceKernelThreadMgr_stub SceSysmem_stub SceIofilemgr_stub SceProcessmgr_stub)
 
