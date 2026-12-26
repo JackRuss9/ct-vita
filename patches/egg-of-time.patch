@@ -179,7 +179,7 @@ index c9be6f4..1dd0a60 100644
  
  /* ---- coprocessor 15 ---- */
 diff --git a/runtime/display.c b/runtime/display.c
-index 9372515..1f20695 100644
+index 9372515..707ed1a 100644
 --- a/runtime/display.c
 +++ b/runtime/display.c
 @@ -58,6 +58,10 @@
@@ -359,7 +359,39 @@ index 9372515..1f20695 100644
      SDL_UpdateTexture(v->native[tex], &(SDL_Rect){0, 0, w, h}, px, w * 4);
      if (SETTING(SET_FILTER) == FILTER_SMOOTH) {
          scale2x(px, w, h, scale2x_tmp);
-@@ -1221,7 +1308,7 @@ static int draw_shaded(const SDL_FRect *shown, const int *screens, int nshown, i
+@@ -1153,13 +1240,16 @@ static void upload(View *v, int tex, const uint32_t *px, int shown) {
+ #define LCD_BRIGHTEN_STRIPES 4.0f
+ 
+ static SDL_Texture *lcd_grid(View *v, int n) {
++    /* Pixels a side the texture holds: one tiled over a screen is 60,000 pieces, more than the Vita's renderer has room
++     * for in a frame (the picture went black). */
++    const int side = SDL_max(1, 256 / n) * n;
+     if (v->lcd_mask && v->lcd_mask_n == n) return v->lcd_mask;
+     SDL_DestroyTexture(v->lcd_mask);
+-    SDL_Texture *lcd_mask = v->lcd_mask = SDL_CreateTexture(v->ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, n, n);
++    SDL_Texture *lcd_mask = v->lcd_mask = SDL_CreateTexture(v->ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, side, side);
+     v->lcd_mask_n = n;
+     if (!lcd_mask) return NULL;
+     static const float phase[3] = {SDL_PI_F / 2, SDL_PI_F / 2 - 2 * SDL_PI_F / 3, SDL_PI_F / 2 - 4 * SDL_PI_F / 3};
+-    uint32_t *px = SDL_malloc((size_t)n * n * 4);
++    uint32_t *px = SDL_malloc((size_t)side * side * 4);
+     if (!px) return NULL;
+     for (int j = 0; j < n; j++) {
+         float row = (LCD_BRIGHTEN_SCANLINES + SDL_sinf(2 * SDL_PI_F * (j + 0.5f) / n)) / (LCD_BRIGHTEN_SCANLINES + 1);
+@@ -1170,10 +1260,10 @@ static SDL_Texture *lcd_grid(View *v, int n) {
+                           (LCD_BRIGHTEN_STRIPES + 1);
+                 c |= (uint32_t)SDL_lroundf(255 * f) << (8 * ch); /* ABGR8888: red in the low byte */
+             }
+-            px[j * n + i] = c;
++            for (int y = j; y < side; y += n) for (int x = i; x < side; x += n) px[y * side + x] = c;
+         }
+     }
+-    SDL_UpdateTexture(lcd_mask, NULL, px, n * 4);
++    SDL_UpdateTexture(lcd_mask, NULL, px, side * 4);
+     SDL_free(px);
+     SDL_SetTextureBlendMode(lcd_mask, SDL_BLENDMODE_MOD);
+     SDL_SetTextureScaleMode(lcd_mask, SDL_SCALEMODE_NEAREST);
+@@ -1221,7 +1311,7 @@ static int draw_shaded(const SDL_FRect *shown, const int *screens, int nshown, i
  /* Draws part s (native pixels) of screen `tex` at d: the screen, then its HD art over it. */
  static void draw_tex(const View *v, int tex, SDL_FRect s, SDL_FRect d) {
      int k = !view_shader(v) && SETTING(SET_FILTER) == FILTER_SMOOTH ? SMOOTH_SCALE : 1, hk = v->hd_k[tex];
@@ -368,7 +400,7 @@ index 9372515..1f20695 100644
      if (hk) SDL_RenderTexture(v->ren, v->hd_tex[tex], &(SDL_FRect){s.x * hk, s.y * hk, s.w * hk, s.h * hk}, &d);
  }
  
-@@ -1557,6 +1644,12 @@ int display_init(void) {
+@@ -1557,6 +1647,12 @@ int display_init(void) {
      primary.ren = ren;
      list_shaders();
      SDL_SetRenderVSync(ren, SETTING(SET_VSYNC));
@@ -381,7 +413,7 @@ index 9372515..1f20695 100644
      if (SETTING(SET_WINDOW) != WINDOW_WINDOWED) last_full = SETTING(SET_WINDOW);
      if (!force_windowed) apply_window_mode(win, SETTING(SET_WINDOW));
      if (!create_textures(&primary, 7)) return 0;
-@@ -1647,6 +1740,8 @@ void display_frame(const uint32_t *const screens[3], const uint32_t *party, cons
+@@ -1647,6 +1743,8 @@ void display_frame(const uint32_t *const screens[3], const uint32_t *party, cons
      video_set_zoom(asked_zoom_rows, asked_zoom_margin);
      video_set_fill_sides(SETTING(SET_FILL));
      video_set_frameskip(SETTING(SET_FRAMESKIP));
@@ -390,7 +422,7 @@ index 9372515..1f20695 100644
      video_set_steam_edges(SETTING(SET_STEAM));
      video_set_track_bottom(SETTING(SET_MINIMAP) && minimap_allowed(&primary));
      int bottom_seen = 0, sx, sy;
-@@ -1676,7 +1771,12 @@ void display_frame(const uint32_t *const screens[3], const uint32_t *party, cons
+@@ -1676,7 +1774,12 @@ void display_frame(const uint32_t *const screens[3], const uint32_t *party, cons
                  at[tex] = views[i];
              }
          }
@@ -404,7 +436,7 @@ index 9372515..1f20695 100644
          if (minimap_shown(&primary)) upload_minimap();
          if (party_on) upload(&primary, 3, party, shown[2]);
          if (still_on) upload(&primary, 4, still_over ? clouds_corrected(still, screens[2], width, height) : still, shown[2]);
-@@ -1693,6 +1793,7 @@ void display_frame(const uint32_t *const screens[3], const uint32_t *party, cons
+@@ -1693,6 +1796,7 @@ void display_frame(const uint32_t *const screens[3], const uint32_t *party, cons
      vpad_phone_frame(); /* TV mode: the pad on the phone (the TV has no touch); else its canvas freed */
      if (!second_display_tv() && !movie) vpad_draw(ren, SDL_GetDisplayContentScale(SDL_GetDisplayForWindow(primary.win)));
      draw_code_hint();
@@ -412,7 +444,7 @@ index 9372515..1f20695 100644
      draw_message();
      draw_popup();
      if (capture_path[0]) {
-@@ -1788,6 +1889,9 @@ float display_effects_volume(void) { return volume(SET_VOL_EFFECTS); }
+@@ -1788,6 +1892,9 @@ float display_effects_volume(void) { return volume(SET_VOL_EFFECTS); }
  int display_setting_shown(int id) {
      switch (id) {
      case SET_LAYOUT: return !screen_elsewhere(); /* one screen per window */
@@ -422,7 +454,7 @@ index 9372515..1f20695 100644
  #ifdef __ANDROID__
      case SET_DISCORD: return 0; /* no Discord app pipe to reach */
      case SET_WINDOW: return 0; /* always full screen (apply_window_mode) */
-@@ -1864,6 +1968,9 @@ const char *display_setting_label(int id, int v) {
+@@ -1864,6 +1971,9 @@ const char *display_setting_label(int id, int v) {
      }
      if (id == SET_ZOOM && v == 3 && camera_smoothing()) return "80%"; /* the guard rows take 8 of its 248 (zoom_view) */
      if (id != SET_RESOLUTION) return settings[id].labels[v];
@@ -1605,7 +1637,7 @@ index f5f6573..818751a 100644
   * them): Fast forward music at Normal speed keeps those at their pitch (snd.c). Without it, nothing was a BGM and
   * the music sped up whatever the setting (Android). */
 diff --git a/runtime/memory.c b/runtime/memory.c
-index 5c3e701..248ded5 100644
+index 5c3e701..7791dc7 100644
 --- a/runtime/memory.c
 +++ b/runtime/memory.c
 @@ -1,5 +1,10 @@
@@ -1645,7 +1677,7 @@ index 5c3e701..248ded5 100644
      if ((a >> 24) == 0x04) io_write(a, v, 2);
  }
  void rt_w8_slow(uint32_t a, uint32_t v) {
-@@ -85,6 +99,231 @@ void rt_w8_slow(uint32_t a, uint32_t v) {
+@@ -85,6 +99,370 @@ void rt_w8_slow(uint32_t a, uint32_t v) {
      if (region == 0x04) io_write(a, v, 1);
  }
  
@@ -1821,6 +1853,145 @@ index 5c3e701..248ded5 100644
 +original:
 +    rt_call_wrapped(cpu, "main", addr);
 +}
++/* An overlay unpacked where it is, from its end back (r0): its last eight bytes say how. */
++static int unpack_back(uint32_t end) {
++    if (!main_span(end - 8, 8)) return 0;
++    const uint32_t sizes = rt_r32(end - 8), packed = sizes & 0xFFFFFF, head = sizes >> 24, more = rt_r32(end - 4), e = end & (RT_MAIN_RAM_SIZE - 1);
++    if (packed > e || head > packed || more > 0x200000 || !main_span(end - packed, packed + more)) return 0;
++    uint8_t *to = rt_main_ram + e + more, *const top = to;
++    const uint8_t *from = rt_main_ram + e - head, *const last = rt_main_ram + e - packed;
++    while (from > last) {
++        uint32_t flags = *--from;
++        for (int i = 0; i < 8 && from > last; i++, flags <<= 1) {
++            if (!(flags & 0x80)) { *--to = *--from; continue; }
++            uint32_t a = *--from, b = *--from, back = ((a << 8 | b) & 0xFFF) + 3;
++            /* The bounds the game does not look at: a stream it could not have either. */
++            for (int n = (int)(a >> 4) + 3; n > 0 && to > rt_main_ram; n--) {
++                to--;
++                *to = to + back < top ? to[back] : 0;
++            }
++        }
++    }
++    return 1;
++}
++void rt_sdk_unpack_overlay(CPU *cpu) {
++    const uint32_t end = R[0];
++    if (!end) return;
++    if (native_check() && main_span(end - 8, 8)) { /* it works in place: the original on a copy of what was there */
++        static unsigned calls, bad;
++        const uint32_t packed = rt_r32(end - 8) & 0xFFFFFF, more = rt_r32(end - 4), n = packed + more, at = (end - packed) & (RT_MAIN_RAM_SIZE - 1);
++        uint8_t *was = n < RT_MAIN_RAM_SIZE - at ? malloc(2 * (size_t)n + 1) : NULL;
++        if (was) {
++            memcpy(was, rt_main_ram + at, n);
++            int did = unpack_back(end);
++            memcpy(was + n, rt_main_ram + at, n), memcpy(rt_main_ram + at, was, n);
++            rt_call_wrapped(cpu, "main", 0x02000950u);
++            bad += did && memcmp(was + n, rt_main_ram + at, n), calls++;
++            rt_log("overlay check: %u unpacked, %u differ (%u bytes, %s)", calls, bad, (unsigned)n, did ? "here" : "by the game");
++            free(was);
++            return;
++        }
++    }
++    if (!unpack_back(end)) rt_call_wrapped(cpu, "main", 0x02000950u);
++}
++
++/* The SDK's search of a file by its path (FSi_FindPathCommandDefault: r0 the request). It asks itself for each entry of
++ * each folder on the way, and those are read a byte or a name a call: a third of the time a new room takes. The same on
++ * the folders' table where it is, in RAM. Of the request: +0x20 the place in the archive (archive, folder | entry << 16,
++ * address), +0x2C the folder's parent, +0x30 a command's own three words, +0x3C the path, +0x40 a folder is wanted, +0x44 where to. */
++static void path_seek(uint32_t f, uint32_t arc, uint32_t folder, uint32_t entry, uint32_t at) {
++    const uint32_t table = rt_r32(arc + 0x34), row = table + folder * 8, start = rt_r32(row), ids = rt_r32(row + 4);
++    if (!entry && !at) entry = ids & 0xFFFF, at = table + start;
++    rt_w32(f + 0x20, arc), rt_w32(f + 0x24, folder | entry << 16), rt_w32(f + 0x28, at), rt_w32(f + 0x2C, ids >> 16 & 0xFFF);
++}
++static uint32_t path_find(uint32_t f, uint32_t sp) {
++    const uint32_t arc = rt_r32(f + 8), folder = rt_r32(f + 0x40), out = rt_r32(f + 0x44);
++    uint32_t p = rt_r32(f + 0x3C);
++    path_seek(f, rt_r32(f + 0x30), rt_r16(f + 0x34), rt_r16(f + 0x36), rt_r32(f + 0x38));
++    while (rt_r8(p)) {
++        char name[128];
++        uint32_t len = 0, c;
++        while ((c = rt_r8(p + len)) != 0 && c != '/' && c != '\\') {
++            if (len < 127) name[len] = (char)(c - 'A' <= 25 ? c + 32 : c);
++            len++;
++        }
++        const int want = c || folder;
++        if (!len) return 1;
++        if (rt_r8(p) == '.' && len == 1) p++;
++        else if (rt_r8(p) == '.' && len == 2 && rt_r8(p + 1) == '.') {
++            if (rt_r16(f + 0x24)) {
++                const uint32_t up = rt_r32(f + 0x2C) & 0xFFFF;
++                rt_w32(f + 0x30, arc), rt_w32(f + 0x34, up), rt_w32(f + 0x38, 0);
++                path_seek(f, arc, up, 0, 0);
++            }
++            p += 2;
++        } else {
++            if (len > 127) return 1;
++            uint32_t at = rt_r32(f + 0x28), entry = rt_r16(f + 0x26), id = 0;
++            rt_w32(f + 0x30, sp), rt_w32(f + 0x34, 0);
++            for (;;) {
++                const uint32_t b = rt_r8(at), n = b & 127, dir = b >> 7;
++                uint32_t same = 0;
++                if (n && n == len && dir == (uint32_t)want)
++                    for (; same < n; same++) {
++                        uint32_t k = rt_r8(at + 1 + same);
++                        if ((char)(k - 'A' <= 25 ? k + 32 : k) != name[same]) break;
++                    }
++                if (n) {
++                    at += 1 + n;
++                    if (dir) id = (rt_r8(at) | rt_r8(at + 1) << 8) & 0xFFF, at += 2;
++                    else id = entry, entry = (entry + 1) & 0xFFFF;
++                }
++                if (n && same != n) continue;
++                rt_w16(f + 0x26, (uint16_t)entry), rt_w32(f + 0x28, at);
++                if (!n) return 1; /* the folder's end */
++                break;
++            }
++            if (!want) {
++                rt_w32(out, arc), rt_w32(out + 4, id);
++                return 0;
++            }
++            rt_w32(f + 0x30, arc), rt_w32(f + 0x34, id), rt_w32(f + 0x38, 0);
++            path_seek(f, arc, id, 0, 0);
++            p += len;
++        }
++        if (rt_r8(p)) p++;
++    }
++    if (!folder) return 1;
++    for (uint32_t i = 0; i < 3; i++) rt_w32(out + 4 * i, rt_r32(f + 0x20 + 4 * i));
++    return 0;
++}
++void rt_sdk_find_path(CPU *cpu) {
++    const uint32_t f = R[0], arc = rt_r32(f + 8), sp = R[13] - 0xB8;
++    /* Its folders in RAM, nobody else's commands, and at once. */
++    if (rt_r32(arc + 0x50) != 0x0200E6F4u || (rt_r32(arc + 0x58) & 0xC) || !(rt_r32(f + 0xC) & 4)) {
++        if (native_check()) rt_log("path check: left to the game, %08x %08x %08x", rt_r32(arc + 0x50), rt_r32(arc + 0x58), rt_r32(f + 0xC));
++        rt_call_wrapped(cpu, "main", 0x0200E020u);
++        return;
++    }
++    const uint32_t flags = rt_r32(arc + 0x1C), out = rt_r32(f + 0x44);
++    if (!native_check()) {
++        R[0] = path_find(f, sp);
++        rt_w32(arc + 0x1C, flags & ~0x200u);
++        return;
++    }
++    static unsigned asked, bad;
++    uint32_t was[18], mine[18], to[3], got[3];
++    for (uint32_t i = 0; i < 18; i++) was[i] = rt_r32(f + 4 * i);
++    for (uint32_t i = 0; i < 3; i++) to[i] = rt_r32(out + 4 * i);
++    const uint32_t ret = path_find(f, sp);
++    for (uint32_t i = 0; i < 18; i++) mine[i] = rt_r32(f + 4 * i), rt_w32(f + 4 * i, was[i]);
++    for (uint32_t i = 0; i < 3; i++) got[i] = rt_r32(out + 4 * i), rt_w32(out + 4 * i, to[i]);
++    rt_call_wrapped(cpu, "main", 0x0200E020u);
++    int off = ret != R[0] || rt_r32(arc + 0x1C) != (flags & ~0x200u);
++    for (uint32_t i = 0; i < 18; i++) if (i != 5 && mine[i] != rt_r32(f + 4 * i)) off = 1; /* 5: its last command's answer, soon this one's */
++    for (uint32_t i = 0; i < 3; i++) off |= got[i] != rt_r32(out + 4 * i);
++    if (off && bad++ < 5) {
++        rt_log("path check: %u, the game's %u; archive %08x, from %08x", ret, R[0], rt_r32(arc + 0x1C), flags);
++        for (uint32_t i = 0; i < 18; i++) if (mine[i] != rt_r32(f + 4 * i)) rt_log("path check: +%02x %08x, the game's %08x", 4 * i, mine[i], rt_r32(f + 4 * i));
++    }
++    if (++asked % 20 == 0) rt_log("path check: %u asked, %u differ", asked, bad);
++}
 +void rt_sdk_unpack8(CPU *cpu) { sdk_unpack(cpu, 0x02009a60u); }
 +void rt_sdk_unpack16(CPU *cpu) { sdk_unpack(cpu, 0x02009b40u); }
 +
@@ -1877,7 +2048,7 @@ index 5c3e701..248ded5 100644
  void memory_power_on(void) {
      memset(rt_main_ram, 0, sizeof rt_main_ram);
      memset(rt_dtcm, 0, sizeof rt_dtcm);
-@@ -94,6 +333,7 @@ void memory_power_on(void) {
+@@ -94,6 +472,7 @@ void memory_power_on(void) {
      memset(rt_palette, 0, sizeof rt_palette);
      memset(rt_oam, 0, sizeof rt_oam);
      memset(rt_vram, 0, sizeof rt_vram);
@@ -6087,10 +6258,10 @@ index 02825b8..e3dca09 100644
  int ws_omen_kept(int x); /* BG2's column x (0..255) shows the Omen's own picture, not a column past its sides the wave brings in */
  int ws_sun_shrine(void); /* the Sun Shrine of 2300 A.D. (location 0xff) is shown */
 diff --git a/tools/recomp/overrides.txt b/tools/recomp/overrides.txt
-index 3d6bdd2..e346b7e 100644
+index 3d6bdd2..aa73001 100644
 --- a/tools/recomp/overrides.txt
 +++ b/tools/recomp/overrides.txt
-@@ -132,3 +132,19 @@ ov009 0213577c rt_ct_ending_tab
+@@ -132,3 +132,21 @@ ov009 0213577c rt_ct_ending_tab
  ov009 021395dc rt_ct_atlas_input wrap
  # The menu's Bestiary, likewise (its rows drawn by ov018 0x0219dd68).
  ov018 0219c858 rt_ct_bestiary_input wrap
@@ -6103,6 +6274,8 @@ index 3d6bdd2..e346b7e 100644
 +main 020097dc rt_sdk_copy32 wrap
 +main 020097f4 rt_sdk_fill_fast wrap
 +main 02009840 rt_sdk_copy_fast wrap
++main 02000950 rt_sdk_unpack_overlay wrap
++main 0200e020 rt_sdk_find_path wrap
 +main 02009894 rt_sdk_fill8 wrap
 +main 02009928 rt_sdk_copy8 wrap
 +main 02009a60 rt_sdk_unpack8 wrap

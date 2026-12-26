@@ -1,6 +1,50 @@
---- a/src/render/vitagxm/SDL_render_vita_gxm.c
-+++ b/src/render/vitagxm/SDL_render_vita_gxm.c
-@@ -1201,6 +1201,45 @@
+diff -ru a/src/render/vitagxm/SDL_render_vita_gxm.c b/src/render/vitagxm/SDL_render_vita_gxm.c
+--- a/src/render/vitagxm/SDL_render_vita_gxm.c	2026-12-26 08:41:56.311189275 +0100
++++ b/src/render/vitagxm/SDL_render_vita_gxm.c	2026-12-26 08:41:56.336145681 +0100
+@@ -504,6 +504,16 @@
+     return true;
+ }
+ 
++/* ct-vita: a video's pictures come from uncached memory, video memory it may be: read by the processor they take tens of
++ * milliseconds. The DMA controller copies them. */
++#include <psp2/kernel/dmac.h>
++static void CopyFrames(void *to, const void *from, size_t bytes)
++{
++    if (bytes < 4096 || sceDmacMemcpy(to, from, bytes) < 0) {
++        SDL_memcpy(to, from, bytes);
++    }
++}
++
+ static bool VITA_GXM_UpdateTextureNV(SDL_Renderer *renderer, SDL_Texture *texture,
+                                     const SDL_Rect *rect,
+                                     const Uint8 *Yplane, int Ypitch,
+@@ -523,10 +533,10 @@
+     length = rect->w * SDL_BYTESPERPIXEL(texture->format);
+ 
+     if (length == Ypitch && length == dpitch) {
+-        SDL_memcpy(dst, Yplane, length * rect->h);
++        CopyFrames(dst, Yplane, length * rect->h);
+     } else {
+         for (row = 0; row < rect->h; ++row) {
+-            SDL_memcpy(dst, Yplane, length);
++            CopyFrames(dst, Yplane, length);
+             Yplane += Ypitch;
+             dst += dpitch;
+         }
+@@ -547,10 +557,10 @@
+ 
+         // UV plane
+         if (length == UVpitch && length == uv_pitch) {
+-            SDL_memcpy(UVdst, UVplane, length * UVrect.h);
++            CopyFrames(UVdst, UVplane, length * UVrect.h);
+         } else {
+             for (row = 0; row < UVrect.h; ++row) {
+-                SDL_memcpy(UVdst, UVplane, length);
++                CopyFrames(UVdst, UVplane, length);
+                 UVplane += UVpitch;
+                 UVdst += uv_pitch;
+             }
+@@ -1201,6 +1211,45 @@
      return surface;
  }
  
@@ -46,8 +90,23 @@
  static bool VITA_GXM_RenderPresent(SDL_Renderer *renderer)
  {
      VITA_GXM_RenderData *data = (VITA_GXM_RenderData *)renderer->internal;
---- a/src/render/vitagxm/SDL_render_vita_gxm_tools.c
-+++ b/src/render/vitagxm/SDL_render_vita_gxm_tools.c
+diff -ru a/src/render/vitagxm/SDL_render_vita_gxm_memory.c b/src/render/vitagxm/SDL_render_vita_gxm_memory.c
+--- a/src/render/vitagxm/SDL_render_vita_gxm_memory.c	2026-12-26 08:41:56.303724169 +0100
++++ b/src/render/vitagxm/SDL_render_vita_gxm_memory.c	2026-12-26 08:41:56.335981754 +0100
+@@ -75,6 +75,10 @@
+         info.size = sizeof(SceKernelFreeMemorySizeInfo);
+         sceKernelGetFreeMemorySize(&info);
+ 
++        /* ct-vita: all but 16 MB, for the video player's pictures */
++        if (info.size_cdram > 48 * 1024 * 1024) {
++            info.size_cdram -= 16 * 1024 * 1024;
++        }
+         poolsize = ALIGN(info.size_cdram, 256 * 1024);
+         if (poolsize > info.size_cdram) {
+             poolsize = ALIGN(info.size_cdram - 256 * 1024, 256 * 1024);
+diff -ru a/src/render/vitagxm/SDL_render_vita_gxm_tools.c b/src/render/vitagxm/SDL_render_vita_gxm_tools.c
+--- a/src/render/vitagxm/SDL_render_vita_gxm_tools.c	2026-12-26 08:41:56.311488074 +0100
++++ b/src/render/vitagxm/SDL_render_vita_gxm_tools.c	2026-12-26 08:41:56.335944600 +0100
 @@ -317,9 +317,9 @@
      unsigned int depthStrideInSamples = alignedWidth;
  

@@ -256,3 +256,12 @@ void vita_log_flush(void) {
     log_write();
     sceKernelUnlockMutex(log_lock, 1);
 }
+
+/* vita-elf-create puts 3.7 KB of its own between the code's end and the data's page, and fails ("segment 1 overlaps") when
+ * the code happens to end too near it: 2 KB more here, or none (VITA_GAP 0), moves it. */
+#ifndef VITA_GAP
+#define VITA_GAP 2048
+#endif
+#if VITA_GAP
+__attribute__((used)) const char vita_gap[VITA_GAP] = {1};
+#endif

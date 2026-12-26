@@ -212,3 +212,10 @@ the game thread and a drawn one 25 ms more, with the game waiting for it.
 - The warp's tunnel is drawn by the GPU too: its BG3 is a turned one (mode 1), which none of the pieces took. Its line is worked out as places in the palette, into the last place of `bgs` (`gpu_flat_line`); its 128 x 128 map is made one picture first, so a pixel is one look. The sprites are stretched to the wide picture with NEON (stretch.h).
 - Log: "late in", the game's last returns when the sound's keeper finds it late: where the time of a scene change goes.
 - Checked on the PC from two of the user's save states (portal, tunnel, forest, a battle): 5,700 frames, 0 differ.
+
+## 00.21
+
+- 00.20 on the console: both portals at 60.
+- The MP4 movies did not play: the player got no memory for its pictures (2.3 MB). SDL takes all the video memory as it starts, and the main memory in one piece refused the way it was asked. SDL now leaves 16 MB (patches/sdl-vitagxm.patch), it is asked for in four ways, each logged, and its pictures are copied by the DMA controller (`sceDmacMemcpy`), as the processor reads video memory very slowly.
+- The LCD (DS) filter was black: its grid, one pixel's worth tiled over the screen, is 65,000 pieces a frame, over the 2 MB SDL has for corners ("POOL OVERFLOW"). The texture holds as many as fit in 256 pixels now.
+- "late in" said what a new room waits for: above all the SDK's search of a file by its path, that asks itself for each entry of each folder. `rt_sdk_find_path` does the same on the folders' table in RAM; `rt_sdk_unpack_overlay`, the overlays' unpacking. `EGG_CHECK_NATIVE`: 0 differ.

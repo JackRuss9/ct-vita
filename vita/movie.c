@@ -26,28 +26,34 @@ static void *mem_get(void *u, uint32_t align, uint32_t size) {
 }
 static void mem_free(void *u, void *p) { (void)u, free(p); }
 
-/* Pictures: memory the decoder reaches, physically in one piece; from the budget games have for it, or video memory. */
+/* Pictures: memory the decoder reaches, physically in one piece: the video memory SDL leaves (patches/sdl-vitagxm.patch;
+ * it took all of it, and the first try on the console ended here), or the main memory games have for it. */
 static struct { SceUID id; void *at; } blocks[16];
 static void *frame_get(void *u, uint32_t align, uint32_t size) {
     (void)u;
-    static const SceKernelMemBlockType types[] = {SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_PHYCONT_NC_RW, SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW};
-    for (int i = 0; i < 16; i++) {
-        if (blocks[i].at) continue;
-        for (int t = 0; t < 2; t++) {
-            uint32_t unit = SDL_max(align, t ? 256u << 10 : 1u << 20);
-            SceKernelAllocMemBlockOpt opt = {.size = sizeof opt, .attr = SCE_KERNEL_ALLOC_MEMBLOCK_ATTR_HAS_ALIGNMENT, .alignment = unit};
-            SceUID id = sceKernelAllocMemBlock("movie", types[t], (size + unit - 1) & ~(unit - 1), &opt);
-            if (id < 0) {
-                rt_log("movie: %u bytes for pictures refused (%08x)", (unsigned)size, (unsigned)id);
-                continue;
-            }
-            void *p = NULL;
-            sceKernelGetMemBlockBase(id, &p);
-            sceGxmMapMemory(p, (size + unit - 1) & ~(unit - 1), SCE_GXM_MEMORY_ATTRIB_READ | SCE_GXM_MEMORY_ATTRIB_WRITE);
-            blocks[i].id = id, blocks[i].at = p;
-            return p;
+    static const struct { const char *what; SceKernelMemBlockType type; uint32_t unit; int aligned; } ways[] = {
+        {"video memory", SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, 256u << 10, 0},
+        {"video memory, aligned", SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, 256u << 10, 1},
+        {"main memory", SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_PHYCONT_NC_RW, 1u << 20, 0},
+        {"main memory, aligned", SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_PHYCONT_NC_RW, 1u << 20, 1},
+    };
+    int i = 0;
+    while (i < 16 && blocks[i].at) i++;
+    for (int t = 0; i < 16 && t < 4; t++) {
+        uint32_t unit = ways[t].unit, bytes = (size + unit - 1) & ~(unit - 1);
+        SceKernelAllocMemBlockOpt opt = {.size = sizeof opt, .attr = SCE_KERNEL_ALLOC_MEMBLOCK_ATTR_HAS_ALIGNMENT, .alignment = SDL_max(align, unit)};
+        SceUID id = sceKernelAllocMemBlock("movie", ways[t].type, bytes, ways[t].aligned ? &opt : NULL);
+        void *p = NULL;
+        if (id >= 0) sceKernelGetMemBlockBase(id, &p);
+        if (id < 0 || (align && ((uintptr_t)p & (align - 1)))) {
+            rt_log("movie: %u bytes for pictures, aligned to %u, not in %s (%08x, %08x)", (unsigned)size, (unsigned)align, ways[t].what, (unsigned)id, (unsigned)(uintptr_t)p);
+            if (id >= 0) sceKernelFreeMemBlock(id);
+            continue;
         }
-        break;
+        int e = sceGxmMapMemory(p, bytes, SCE_GXM_MEMORY_ATTRIB_READ | SCE_GXM_MEMORY_ATTRIB_WRITE);
+        rt_log("movie: %u bytes for pictures in %s (%08x)", (unsigned)size, ways[t].what, (unsigned)e);
+        blocks[i].id = id, blocks[i].at = p;
+        return p;
     }
     return NULL;
 }
@@ -123,6 +129,9 @@ int hw_movie_open(const char *path, SDL_IOStream *steam) {
         return 0;
     }
     masked = steam;
+    SceKernelFreeMemorySizeInfo room = {.size = sizeof room};
+    sceKernelGetFreeMemorySize(&room);
+    rt_log("movie: free memory: %d KB, of video %d, in one piece %d", room.size_user >> 10, room.size_cdram >> 10, room.size_phycont >> 10);
     SceAvPlayerInitData d;
     memset(&d, 0, sizeof d);
     d.memoryReplacement = (SceAvPlayerMemReplacement){NULL, mem_get, mem_free, frame_get, frame_free};
