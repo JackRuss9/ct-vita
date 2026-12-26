@@ -14,6 +14,8 @@ void vita_sleep_ns(uint64_t ns);
 
 int vita_find_rom(char *out, size_t n);        /* the .nds in the data folder; 0 if none */
 void *vita_read_file(const char *path, size_t *size, int rom);
+void vita_right_program(void); /* starts the package's other program if the ROM is that one's */
+extern const char ct_program_file[];
 void vita_memory_log(const char *when);
 
 /* The kernel refuses system calls made with the stack pointer outside the calling thread's own stack (it ends the

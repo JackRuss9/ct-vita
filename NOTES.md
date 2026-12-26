@@ -238,3 +238,11 @@ the game thread and a drawn one 25 ms more, with the game waiting for it.
 - PC: a new game in Spanish with everything of the Steam copy, 8,100 frames, 0 differ, 72% of their pixels the GPU's.
 - Log: "memory ...", what the program uses and what is left, at the start and once the effects and the longest track are in.
 - scripts/build.sh was run from nothing on the European ROM, 50 minutes on two cores. VitaSDK's package of vitaShaRK is too old (no `shark_init_simple`): it is built from source.
+
+## 00.24
+
+- **00.23 crashed at the first music of the Steam version**, once the opening ended: a data abort in the thread "sound", `ff_vector_fmul_window_neon`. FFmpeg's HCA decoder gives that function a table, `window`, which nothing puts at a multiple of 16, and the NEON code says it is (`vld1.32 {d4-d5}, [r3 :128]!`). scripts/ffmpeg.sh aligns it. A PC cannot show it. The same FFmpeg for ARM Linux, in qemu-arm, does: with the table displaced it ends in the same place, and with the change it decodes the 85 tracks, the 417 effects and OGG, Opus, FLAC, MP3, WAV and M4A, each as loud as the PC's.
+- With real dumps: the American ROM differs from the European in the 18 stubs, 8 calls to them, and a word of ov013 that seems the wireless play's identifier. With the European's code, a new game, 8,100 frames, 0 differ. The Japanese one with its own code, 3,600 frames, 0 differ.
+- A VPK can hold two programs, eboot.bin and other.bin, for the two kinds of ROM: each looks at the ROM's code as it starts, and goes to the other if it is that one's (`vita_right_program`). Both in one program would take 20 MB more of memory.
+- tools/steam: a program that takes from the Steam copy what the port uses. The movies, 960x544, are `resources/NNN.mp4`. The smaller resources.bin gives the same texts, music and sounds (the checks EGG_STEAMTEXT_CHECK and EGG_STEAMMUSIC_CHECK).
+- Memory on the console (00.23): 89 MB in use at the start, 47 MB left outside the heap.

@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "dispatch.h"
 #include "rt.h"
 #include "vita.h"
 
@@ -199,6 +200,27 @@ int vita_find_rom(char *out, size_t n) {
     return found;
 }
 
+/* The Japanese game is another program than the European and the American. A package made from both kinds of ROM has one
+ * in eboot.bin and the other in other.bin, the same but for the game's code: whichever starts first goes to the ROM's. */
+void vita_right_program(void) {
+    extern const RtGame egg_game;
+    char path[300], code[4] = {0};
+    if (!vita_find_rom(path, sizeof path)) return;
+    SceUID f = sceIoOpen(path, SCE_O_RDONLY, 0);
+    if (f < 0) return;
+    sceIoLseek(f, 0x0C, SCE_SEEK_SET);
+    int got = sceIoRead(f, code, 4);
+    sceIoClose(f);
+    if (got != 4 || memcmp(code, "YQU", 3) || (code[3] == 'J') == (egg_game.game_code[3] == 'J')) return;
+    const char *to = strcmp(ct_program_file, "eboot.bin") ? "app0:eboot.bin" : "app0:other.bin";
+    SceIoStat st;
+    if (sceIoGetstat(to, &st) < 0) return; /* rt_game_load says what is wrong */
+    rt_log("rom: %.4s: going on in %s", code, to);
+    vita_log_flush();
+    int e = sceAppMgrLoadExec(to, NULL, NULL);
+    rt_log("rom: could not (%08x)", (unsigned)e);
+}
+
 /* rom: a DS ROM, of which only the part in use is read (its header's word at 0x80, and the download play signature after
  * it): the rest, to a size the chips are made in, is 0xFF, as what lies past the end is for the game (card.c). */
 void *vita_read_file(const char *path, size_t *size, int rom) {
@@ -277,9 +299,3 @@ void vita_log_flush(void) {
     log_write();
     sceKernelUnlockMutex(log_lock, 1);
 }
-
-/* vita-elf-create puts 3.7 KB of its own between the code's end and the data's page, and fails ("segment 1 overlaps") when
- * the code happens to end too near it: some more here moves it (scripts/build.sh tries). */
-#if VITA_GAP
-__attribute__((used)) const char vita_gap[VITA_GAP] = {1};
-#endif

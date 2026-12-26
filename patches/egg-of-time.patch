@@ -1501,7 +1501,7 @@ index 3e183f6..cb8ff1e 100644
          for (int i = 0; i < npolys; i++) if (polys[i].translucent == pass) draw_poly(&polys[i], layers[back]);
      }
 diff --git a/runtime/main.c b/runtime/main.c
-index d33d22b..8a652e8 100644
+index d33d22b..f9cde82 100644
 --- a/runtime/main.c
 +++ b/runtime/main.c
 @@ -19,6 +19,7 @@
@@ -1607,7 +1607,7 @@ index d33d22b..8a652e8 100644
      keep_on_fast_cores();
      rt_threads_run(rt_boot);
      SDL_SetAtomicInt(&game_finished, 1);
-@@ -476,8 +514,22 @@ static SDL_Gamepad *first_gamepad(void) {
+@@ -476,8 +514,23 @@ static SDL_Gamepad *first_gamepad(void) {
      return pad;
  }
  
@@ -1622,6 +1622,7 @@ index d33d22b..8a652e8 100644
 +    rt_paced = getenv("EGG_PACED") != NULL;
 +#ifdef __vita__
 +    rt_log("ct-vita " CT_RELEASE);
++    vita_right_program();
 +    vita_start();
 +    vita_gpu_shaders();
 +    { extern int spu_beside, movie_replacements; spu_beside = vita_opt.sound, movie_replacements = vita_opt.movies; }
@@ -1630,7 +1631,7 @@ index d33d22b..8a652e8 100644
  #ifdef __ANDROID__
      /* Landscape, either way up (the manifest's sensorLandscape): SDL otherwise lets a resizable window turn to
       * portrait. Portrait comes as a layout of its own (later). */
-@@ -485,6 +537,9 @@ int main(int argc, char **argv) {
+@@ -485,6 +538,9 @@ int main(int argc, char **argv) {
  #endif
      /* Wayland and X11 match the window to eggoftime.desktop by this name, for its icon in the taskbar. */
      SDL_SetHint(SDL_HINT_APP_ID, "eggoftime");
@@ -1640,7 +1641,7 @@ index d33d22b..8a652e8 100644
      if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMEPAD)) {
          SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "SDL_Init: %s", SDL_GetError());
          return 1;
-@@ -503,9 +558,25 @@ int main(int argc, char **argv) {
+@@ -503,9 +559,25 @@ int main(int argc, char **argv) {
      cheevos_init(); /* RetroAchievements: logs in with the saved login */
      la_init(ra_active); /* Egg of Time's own achievements, while RetroAchievements is logged out */
      if (display_setting_get(SET_MODS)) gfxmod_load(); /* graphics mods: into the ROM in memory, and HD art */
@@ -1666,7 +1667,7 @@ index d33d22b..8a652e8 100644
      /* A resume state: ask the player first (not when a test loads its own state) */
      resume_init();
      if (!getenv("EGG_LOAD_STATE") && !resume_offer(auto_keys)) return 1;
-@@ -514,7 +585,7 @@ int main(int argc, char **argv) {
+@@ -514,7 +586,7 @@ int main(int argc, char **argv) {
      SDL_PropertiesID props = SDL_CreateProperties();
      SDL_SetPointerProperty(props, SDL_PROP_THREAD_CREATE_ENTRY_FUNCTION_POINTER, (void *)game_thread);
      SDL_SetStringProperty(props, SDL_PROP_THREAD_CREATE_NAME_STRING, "arm9");
@@ -1675,7 +1676,7 @@ index d33d22b..8a652e8 100644
      SDL_Thread *t = SDL_CreateThreadWithProperties(props);
      SDL_DestroyProperties(props);
      if (!t) {
-@@ -554,7 +625,8 @@ int main(int argc, char **argv) {
+@@ -554,7 +626,8 @@ int main(int argc, char **argv) {
      Beat frame_beat = {0}, present_beat = {0};
      uint64_t present_period = SDL_NS_PER_SECOND / 60, presented_t = 0;
      /* EGG_LOG_FPS=1: log window frames and game frames (VBlanks) per second. */
@@ -1685,7 +1686,7 @@ index d33d22b..8a652e8 100644
      Uint64 fps_at = SDL_GetTicks() + 1000, game_frames = rt_frame_count, drawn_from = 0; /* drawn: frames not skipped */
      /* Holding Exit game's key or button for EXIT_HOLD_MS quits. The message waits, as that button can also be pressed
       * (the gamepad's SELECT). */
-@@ -657,6 +729,25 @@ int main(int argc, char **argv) {
+@@ -657,6 +730,25 @@ int main(int argc, char **argv) {
              }
          }
          uint32_t autok = auto_keys(SDL_GetTicks());
@@ -1711,7 +1712,7 @@ index d33d22b..8a652e8 100644
          uint32_t pad_act = vpad_actions(); /* the virtual pad's extra buttons: as F5, F7, F1, fast forward */
          if (pad_act & ~pad_prev & VPAD_SAVE) rt_state_request = RT_STATE_SAVE;
          if (pad_act & ~pad_prev & VPAD_LOAD) sysmenu_ask_load(); /* asked first, Yes or No (a thumb may land on it) */
-@@ -668,7 +759,7 @@ int main(int argc, char **argv) {
+@@ -668,7 +760,7 @@ int main(int argc, char **argv) {
              rt_state_request = RT_STATE_LOAD;
          }
          if (autok & ~auto_prev & AUTO_REBOOT) rt_state_request = RT_STATE_REBOOT;
@@ -1720,7 +1721,7 @@ index d33d22b..8a652e8 100644
          if (autok & ~auto_prev & AUTO_LAYOUT) display_key(SDL_SCANCODE_F2);
          if (autok & ~auto_prev & AUTO_SWAP) display_key(SDL_SCANCODE_F3);
          if (autok & ~auto_prev & AUTO_FILTER) display_key(SDL_SCANCODE_F4);
-@@ -921,6 +1012,8 @@ int main(int argc, char **argv) {
+@@ -921,6 +1013,8 @@ int main(int argc, char **argv) {
                  rep_prev = in_keys;
              }
          }
@@ -1729,7 +1730,7 @@ index d33d22b..8a652e8 100644
          static uint32_t menu_keys_prev;
          static int was_capturing; /* a key bound in Controls (this frame's or the last's) is not a section step */
          int capturing = controls_capturing();
-@@ -943,8 +1036,10 @@ int main(int argc, char **argv) {
+@@ -943,8 +1037,10 @@ int main(int argc, char **argv) {
              shown_serial = serial;
              shown_t = frame_t;
              frame_t = beat(&frame_beat, frame_t, game_period);
@@ -1740,7 +1741,7 @@ index d33d22b..8a652e8 100644
              if (cam_cut || !display_camera_smoothing()) {
                  glide_x = glide_y = (Glide){0};
              } else {
-@@ -963,16 +1058,44 @@ int main(int argc, char **argv) {
+@@ -963,16 +1059,44 @@ int main(int argc, char **argv) {
          float lag_x = display_camera_smoothing() ? glide_lag(&glide_x, now_ns) : 0;
          float lag_y = display_camera_smoothing() ? glide_lag(&glide_y, now_ns) : 0;
          if (sysmenu_is_open()) new_frame = 1; /* the layer over the game redrawn (display.c) */
@@ -1786,7 +1787,7 @@ index d33d22b..8a652e8 100644
          }
          /* Framerate: pace the window's frames (the game runs on its own clock). */
          uint64_t frame_ns = display_frame_ns();
-@@ -1028,6 +1151,7 @@ int main(int argc, char **argv) {
+@@ -1028,6 +1152,7 @@ int main(int argc, char **argv) {
      }
      /* SDL_Quit frees what the game thread uses (the audio stream, ...): stop it first. If it does not stop
       * (code that never polls), the end of the process cleans up instead. */
@@ -2613,10 +2614,10 @@ index 0000000..6fe4f81
 +}
 diff --git a/runtime/movie_hw.c b/runtime/movie_hw.c
 new file mode 100644
-index 0000000..3257b09
+index 0000000..7f17ea3
 --- /dev/null
 +++ b/runtime/movie_hw.c
-@@ -0,0 +1,262 @@
+@@ -0,0 +1,266 @@
 +/* Movie mods without FFmpeg, on a console's own video player (movie_hw.h): an MP4 (H.264, AAC) in mods/cutscenes named
 + * after the ROM's movie plays in its place, or the Steam copy's (movie.c tells more: the same names, the same skipping, the
 + * same going on of a scene's bottom screen). The player has threads and a clock of its own, so the sound does not depend
@@ -2771,11 +2772,15 @@ index 0000000..3257b09
 +    SDL_PathInfo info;
 +    snprintf(out, n, "%smods/cutscenes/%s.mp4", rt_data_dir(), base);
 +    if (SDL_GetPathInfo(out, &info) && info.type == SDL_PATHTYPE_FILE) return 1;
-+    rt_log("movie: %s, the game's own", base);
-+    if (!display_setting_get(SET_STEAM_MOVIES) || !se_available()) return 0;
++    if (!display_setting_get(SET_STEAM_MOVIES)) return 0;
 +    for (size_t i = 0; i < SDL_arraysize(steam_movies); i++) {
 +        if (strcmp(base, steam_movies[i].ds)) continue;
 +        int subtitled = !strcmp(steam_movies[i].steam, "007") && ui_game_language() != LANGUAGE_ID_JAPANESE;
++        for (int k = !subtitled; k < 2; k++) { /* made the screen's size by tools/steam */
++            snprintf(out, n, "%sresources/%s%s.mp4", rt_data_dir(), steam_movies[i].steam, k ? "" : "-en");
++            if (SDL_GetPathInfo(out, &info) && info.type == SDL_PATHTYPE_FILE) return 1;
++        }
++        if (!se_available()) return 0;
 +        snprintf(out, n, "%s%s.dat", steam_movies[i].steam, subtitled ? "-en" : "");
 +        if ((*steam = se_open(out))) return 1;
 +        snprintf(out, n, "%s.dat", steam_movies[i].steam);
@@ -3042,7 +3047,7 @@ index 5ab0dec..e5e5883 100644
  /* Calls a game function from runtime C code with arguments in r0-r2; returns r0. */
  uint32_t rt_call_game(CPU *cpu, uint32_t addr, uint32_t a0, uint32_t a1, uint32_t a2);
 diff --git a/runtime/rt_dispatch.c b/runtime/rt_dispatch.c
-index 266a8d1..54c9ad5 100644
+index 266a8d1..2261faa 100644
 --- a/runtime/rt_dispatch.c
 +++ b/runtime/rt_dispatch.c
 @@ -8,6 +8,7 @@
@@ -3079,9 +3084,9 @@ index 266a8d1..54c9ad5 100644
 +    if (strncmp(g->game_code, rt_rom.code, 3) || (g->game_code[3] == 'J') != (rt_rom.code[3] == 'J')) {
 +#ifdef __vita__
 +        *error = g->game_code[3] == 'J' ? "This package was made from the Japanese game, and the ROM in ux0:data/ct/ is another version.\n"
-+                                          "Use the Japanese ROM, or the package made for yours."
++                                          "Use the Japanese ROM, or a package made from yours as well."
 +                                        : "This package was made from the European or American game, and the ROM in ux0:data/ct/ is another version.\n"
-+                                          "Use one of those ROMs, or a package made from yours.";
++                                          "Use one of those ROMs, or a package made from the Japanese as well.";
 +#else
          *error = "the game library was built from another version of the game than this ROM";
 +#endif

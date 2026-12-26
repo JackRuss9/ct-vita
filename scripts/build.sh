@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # From your ROM to a VPK. Everything goes to work/ (or $WORK), which is not in git.
-#   scripts/build.sh path/to/rom.nds
-# The European or the American ROM: a VPK that plays both. The Japanese: one for that game.
+#   scripts/build.sh path/to/rom.nds [another.nds]
+# The European or the American ROM: a VPK that plays both. The Japanese: one for that game. One of each: a VPK that plays
+# all three.
 # Needs VITASDK, cmake 3.25+, ninja, git, curl and python3 with capstone.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; WORK="${WORK:-$ROOT/work}"
-ROM="$(realpath "${1:?usage: scripts/build.sh path/to/rom.nds}")"
+[ $# -ge 1 ] && [ $# -le 2 ] || { echo "usage: scripts/build.sh path/to/rom.nds [another.nds]" >&2; exit 1; }
 : "${VITASDK:?set VITASDK to where VitaSDK is}"; export VITASDK PATH="$VITASDK/bin:$PATH"
 for tool in cmake ninja git curl python3 patch make arm-vita-eabi-gcc; do command -v $tool > /dev/null || { echo "$tool is missing" >&2; exit 1; }; done
 python3 -c "import capstone" 2> /dev/null || { echo "python3's capstone is missing (python3-capstone, or pip install capstone)" >&2; exit 1; }
@@ -14,13 +15,24 @@ EGG_COMMIT=fa13b7b36de32922f51ed89dcbaac2f67669fa91
 SDL=SDL3-3.4.18; SDL_SHA=9c75cf16330322c217dedd2e0609f1124f1b54b8633e763467b4684d0f4334a3
 FFMPEG_COMMIT=b08d7969c550a804a59511c7b83f2dd8cc0499b8 # n7.1
 
-case "$(sha1sum < "$ROM" | cut -d' ' -f1)" in
-  a6c69d789a6f2e31b27fba950423bea3c2f30a37) REGION=YQUP NAME="European" ;;
-  11f9e8204e484eab42181b210c9f214584be75bf) REGION=YQUE NAME="American" ;;
-  afc91a3f1f6c1bd02845b76416239e4dabfae19f) REGION=YQUJ NAME="Japanese" ;;
-  *) echo "This is not an unmodified dump of Chrono Trigger for the DS (European, American or Japanese)" >&2; exit 1 ;;
-esac
-echo "== The $NAME ROM ($REGION)"
+ROMS=() REGIONS=()
+for rom in "$@"; do
+  case "$(sha1sum < "$rom" | cut -d' ' -f1)" in
+    a6c69d789a6f2e31b27fba950423bea3c2f30a37) region=YQUP name=European ;;
+    11f9e8204e484eab42181b210c9f214584be75bf) region=YQUE name=American ;;
+    afc91a3f1f6c1bd02845b76416239e4dabfae19f) region=YQUJ name=Japanese ;;
+    *) echo "$rom is not an unmodified dump of Chrono Trigger for the DS (European, American or Japanese)" >&2; exit 1 ;;
+  esac
+  echo "== The $name ROM ($region)"
+  ROMS+=("$(realpath "$rom")") REGIONS+=("$region")
+done
+if [ $# = 2 ]; then
+  case "${REGIONS[*]}" in
+    "YQUJ YQUJ") echo "Both are the Japanese ROM" >&2; exit 1 ;;
+    *YQUJ*) ;;
+    *) echo "One of them is enough: the European and the American game are the same program" >&2; exit 1 ;;
+  esac
+fi
 mkdir -p "$WORK"; cd "$WORK"
 
 fetch() { # url commit folder: moved into place whole, so an interrupted run starts it again
@@ -47,10 +59,12 @@ if [ ! -d prefix/lib/cmake/SDL3 ]; then
     -DCMAKE_INSTALL_PREFIX="$WORK/prefix" -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST_LIBRARY=OFF > sdl.log
   cmake --build sdl-build >> sdl.log && cmake --install sdl-build >> sdl.log
 fi
-if [ ! -f prefix/lib/libswresample.a ]; then
+if [ ! -f prefix/lib/libswresample.a ] || ! cmp -s ffmpeg.sh "$ROOT/scripts/ffmpeg.sh"; then
   echo "== FFmpeg (sound only)"
   fetch https://github.com/FFmpeg/FFmpeg.git "$FFMPEG_COMMIT" ffmpeg
+  rm -rf ffmpeg-build
   sh "$ROOT/scripts/ffmpeg.sh" ffmpeg ffmpeg-build "$WORK/prefix" > ffmpeg.log 2>&1 || { tail -20 ffmpeg.log >&2; exit 1; }
+  cp "$ROOT/scripts/ffmpeg.sh" ffmpeg.sh
 fi
 if [ -z "${VITASHARK_DIR:-}" ]; then # the shader compiler's library (VitaSDK's own package of it is too old)
   VITASHARK_DIR="$WORK/shark"
@@ -69,24 +83,28 @@ if [ -z "${VITASHARK_DIR:-}" ]; then # the shader compiler's library (VitaSDK's 
     cp vitashark/source/vitashark.h shark/include/ && cp vitashark/libvitashark.a shark/lib/
   fi
 fi
-if [ ! -f "gen-$REGION/sources.cmake" ]; then
-  echo "== The game's code, from the ROM"
+for i in "${!ROMS[@]}"; do
+  region="${REGIONS[$i]}"
+  [ ! -f "gen-$region/sources.cmake" ] || continue
+  echo "== The game's code, from the ROM ($region)"
   [ -x dsd ] || { curl -sSfLo dsd.part https://github.com/AetiasHax/ds-decomp/releases/download/v0.12.1/dsd-linux-x86_64 && chmod +x dsd.part && mv dsd.part dsd; }
-  rm -rf "extract-$REGION" "gen-$REGION"
-  ./dsd rom extract --rom "$ROM" --output-path "extract-$REGION"
-  python3 -I egg/tools/recomp/recomp.py "$WORK/egg" "$WORK/gen-$REGION" --extract "$WORK/extract-$REGION"
-fi
+  rm -rf "extract-$region" "gen-$region"
+  ./dsd rom extract --rom "${ROMS[$i]}" --output-path "extract-$region"
+  python3 -I egg/tools/recomp/recomp.py "$WORK/egg" "$WORK/gen-$region" --extract "$WORK/extract-$region"
+done
+NAME="$(IFS=-; echo "${REGIONS[*]}")" OTHER=""
+[ $# = 1 ] || OTHER="$WORK/gen-${REGIONS[1]}"
 echo "== The port (the game's code is large: from ten minutes to an hour)"
 build() { # vita-elf-create fails when the code happens to end too near the data ("segment 1 overlaps"): moved then
   for gap in 0 2048 4096 8192; do
-    cmake -DVITA_GAP=$gap "build-$REGION" > cmake.log
-    if cmake --build "build-$REGION" 2>&1 | tee build.log; then return 0; fi
+    cmake -DVITA_GAP=$gap "build-$NAME" > cmake.log
+    if cmake --build "build-$NAME" 2>&1 | tee build.log; then return 0; fi
     grep -q "segment 1 overlaps" build.log || return 1
   done
   return 1
 }
-cmake -S "$ROOT/vita" -B "build-$REGION" -G Ninja -DCMAKE_BUILD_TYPE=Release -DSDL3_DIR="$WORK/prefix/lib/cmake/SDL3" -DFFMPEG_DIR="$WORK/prefix" \
-  -DVITASHARK_DIR="$VITASHARK_DIR" -DEGG_DIR="$WORK/egg" -DEGG_GEN="$WORK/gen-$REGION" > cmake.log
+cmake -S "$ROOT/vita" -B "build-$NAME" -G Ninja -DCMAKE_BUILD_TYPE=Release -DSDL3_DIR="$WORK/prefix/lib/cmake/SDL3" -DFFMPEG_DIR="$WORK/prefix" \
+  -DVITASHARK_DIR="$VITASHARK_DIR" -DEGG_DIR="$WORK/egg" -DEGG_GEN="$WORK/gen-${REGIONS[0]}" -DEGG_GEN_OTHER="$OTHER" > cmake.log
 build
-cp "build-$REGION/ct.vpk" "ct-vita-$REGION.vpk"
-echo "== Done: $WORK/ct-vita-$REGION.vpk (it holds the game's code: for yourself, not to be shared)"
+cp "build-$NAME/ct.vpk" "ct-vita-$NAME.vpk"
+echo "== Done: $WORK/ct-vita-$NAME.vpk (it holds the game's code: for yourself, not to be shared)"

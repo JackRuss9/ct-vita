@@ -19,8 +19,8 @@ download: everyone builds their own from their own dump. Please do not share you
 | Game | Code | SHA-1 | |
 |---|---|---|---|
 | Europe | `YQUP` | `a6c69d789a6f2e31b27fba950423bea3c2f30a37` | the one it is played with |
-| USA | `YQUE` | `11f9e8204e484eab42181b210c9f214584be75bf` | the same program as the European: a VPK made from either plays both. Not tried with a real dump |
-| Japan | `YQUJ` | `afc91a3f1f6c1bd02845b76416239e4dabfae19f` | another program: needs a VPK made from it. Not tried |
+| USA | `YQUE` | `11f9e8204e484eab42181b210c9f214584be75bf` | the same program as the European: a VPK made from either plays both |
+| Japan | `YQUJ` | `afc91a3f1f6c1bd02845b76416239e4dabfae19f` | another program: a VPK made from it, or from it and one of the others to play all three |
 
 ## Building
 
@@ -37,7 +37,8 @@ Then the port, which brings Egg of Time, SDL and FFmpeg by itself and takes from
 
 ```sh
 git clone https://github.com/JackRuss9/ct-vita && cd ct-vita
-scripts/build.sh path/to/rom.nds   # work/ct-vita-YQUP.vpk
+scripts/build.sh path/to/rom.nds                # work/ct-vita-YQUP.vpk
+scripts/build.sh path/to/rom.nds japanese.nds   # work/ct-vita-YQUP-YQUJ.vpk, which plays all three
 ```
 
 ## Installing
@@ -56,11 +57,16 @@ They come from your own copies; none is included here. Folders are in `ux0:data/
 
 | File | What it does |
 |---|---|
-| `mods/cutscenes/<name>.mp4` | A movie to play instead of the game's (`op_ds`, `m1_ds` ... `m7_ds`, `enosp1_ds`, `enosp2_ds`), with the console's own decoder: H.264 and AAC, 960x544 at best. [`tools/hd_movies.py`](tools/hd_movies.py) makes them, enlarged, from your ROM; [`tools/steam_movies.py`](tools/steam_movies.py), from the Steam version's |
+| `mods/cutscenes/<name>.mp4` | A movie to play instead of the game's (`op_ds`, `m1_ds` ... `m7_ds`, `enosp1_ds`, `enosp2_ds`), with the console's own decoder: H.264 and AAC, 960x544 at best. [`tools/hd_movies.py`](tools/hd_movies.py) makes them, enlarged, from your ROM |
 | `resources/resources.bin` | From the Steam version (`steamapps/common/Chrono Trigger`): its translations, music, sounds and wider rooms |
-| `resources/001.dat` ... `008.dat`, `007-en.dat` | From the Steam version, beside `resources.bin`: its movies as they are, 1080p (not tried on the console; `tools/steam_movies.py` makes them the screen's size) |
+| `resources/001.mp4` ... `008.mp4`, `007-en.mp4` | The Steam version's movies at the screen's size, made by the tool below |
+| `resources/001.dat` ... `008.dat`, `007-en.dat` | The Steam version's movies as they are, 1080p, beside `resources.bin`. Not tried on the console: better the ones above |
 | `resources/font.ttf` | For the Steam version's Korean and Chinese: a font with their letters. The European languages need none |
 | `mods/music/BGM_xx.ogg`, `mods/sounds/SE_xxx.ogg` | Music and sounds of your own (OGG, Opus, FLAC, MP3, WAV, M4A), named as Egg of Time does. They come before the Steam version's |
+
+**The easy way to the Steam version's files**: `ct-steam-files-windows.zip`, in the [releases](https://github.com/JackRuss9/ct-vita/releases). Extract it, open
+`ct-steam-files.exe` and copy the `resources` folder it makes to `ux0:data/ct/`. It finds your Steam copy, makes the movies 960x544 and leaves out of
+`resources.bin` what the port does not use (300 MB of 416). On Linux and macOS, with Go and FFmpeg: `cd tools/steam && go build && ./ct-steam-files`.
 
 Everything in `resources/` is used as soon as it is there, but for the language, chosen in System Settings > Language. Each part can be turned off
 in System Settings > Steam version. The first time, the console measures the 417 sounds to play them as loud as the game's: until it is
